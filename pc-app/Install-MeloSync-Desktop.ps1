@@ -19,9 +19,11 @@ if (-not $browserExe) {
   exit 1
 }
 
-# Copy icon to persistent AppData location so shortcut icon never breaks
+# Dedicated profile & icon directory so MeloSync NEVER conflicts with other GitHub Pages apps
 $appDataDir = Join-Path $env:LOCALAPPDATA "MeloSync"
-New-Item -ItemType Directory -Path $appDataDir -Force | Out-Null
+$profileDir = Join-Path $appDataDir "AppProfile"
+New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+
 $sourceIcon = Join-Path $PSScriptRoot "melosync.ico"
 $destIcon = Join-Path $appDataDir "melosync.ico"
 if (Test-Path $sourceIcon) {
@@ -33,7 +35,7 @@ $wsh = New-Object -ComObject WScript.Shell
 function New-AppShortcut([string]$ShortcutPath) {
   $shortcut = $wsh.CreateShortcut($ShortcutPath)
   $shortcut.TargetPath = $browserExe
-  $shortcut.Arguments = "--app=$AppUrl"
+  $shortcut.Arguments = "--user-data-dir=""$profileDir"" --class=MeloSync --app=$AppUrl"
   $shortcut.Description = "MeloSync — クラウド音楽プレイヤー"
   if (Test-Path $destIcon) {
     $shortcut.IconLocation = "$destIcon,0"
@@ -41,7 +43,7 @@ function New-AppShortcut([string]$ShortcutPath) {
   $shortcut.Save()
 }
 
-# Desktop shortcut (works even with OneDrive Desktop redirection)
+# Desktop shortcut
 $desktopDir = [Environment]::GetFolderPath("Desktop")
 $desktopShortcut = Join-Path $desktopDir "MeloSync.lnk"
 New-AppShortcut $desktopShortcut
@@ -52,6 +54,6 @@ New-Item -ItemType Directory -Path $startMenuDir -Force | Out-Null
 $startMenuShortcut = Join-Path $startMenuDir "MeloSync.lnk"
 New-AppShortcut $startMenuShortcut
 
-Write-Output "OK: Desktop shortcut created at $desktopShortcut"
-Write-Output "OK: Start Menu shortcut created at $startMenuShortcut"
-Write-Output "OK: Launcher uses $browserExe --app=$AppUrl"
+Write-Output "OK: Desktop shortcut updated at $desktopShortcut"
+Write-Output "OK: Start Menu shortcut updated at $startMenuShortcut"
+Write-Output "OK: Isolated app profile at $profileDir"

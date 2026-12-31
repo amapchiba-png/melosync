@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Cloud, Copy, ExternalLink, KeyRound, Settings2, Smartphone, UserPlus, X } from 'lucide-react';
+import { BookOpen, Check, Cloud, Copy, ExternalLink, KeyRound, Laptop, Settings2, Smartphone, UserPlus, X } from 'lucide-react';
 import { SUPABASE_SETUP_SQL, type SupabaseConfig } from '../services/supabaseSync';
 
 interface PlaylistModalProps {
@@ -329,8 +329,10 @@ export function AccountAuthModal({
   onSignIn,
 }: AccountAuthModalProps) {
   const isConfigured = Boolean(supabaseConfig.url && supabaseConfig.anonKey);
+  const [section, setSection] = useState<'auth' | 'setup' | 'guide'>(
+    isConfigured ? 'auth' : 'setup'
+  );
   const [tab, setTab] = useState<'signup' | 'login'>('signup');
-  const [showServerSetup, setShowServerSetup] = useState(!isConfigured);
 
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -346,7 +348,7 @@ export function AccountAuthModal({
       setError('');
       setUrlInput(supabaseConfig.url);
       setKeyInput(supabaseConfig.anonKey);
-      setShowServerSetup(!(supabaseConfig.url && supabaseConfig.anonKey));
+      setSection(supabaseConfig.url && supabaseConfig.anonKey ? 'auth' : 'setup');
     }
   }, [isOpen, supabaseConfig]);
 
@@ -362,7 +364,7 @@ export function AccountAuthModal({
     e.preventDefault();
     if (!urlInput.trim() || !keyInput.trim()) return;
     onSaveSupabaseConfig({ url: urlInput.trim(), anonKey: keyInput.trim() });
-    setShowServerSetup(false);
+    setSection('auth');
     setError('');
   };
 
@@ -384,37 +386,169 @@ export function AccountAuthModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/10 bg-[#141827] p-6 shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-white/10 bg-[#141827] p-6 shadow-2xl">
         <div className="mb-4 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
-              {tab === 'signup' ? <UserPlus className="h-5 w-5" /> : <KeyRound className="h-5 w-5" />}
+              {section === 'guide' ? (
+                <BookOpen className="h-5 w-5" />
+              ) : section === 'setup' ? (
+                <Settings2 className="h-5 w-5" />
+              ) : tab === 'signup' ? (
+                <UserPlus className="h-5 w-5" />
+              ) : (
+                <KeyRound className="h-5 w-5" />
+              )}
             </div>
             <div>
-              <h2 className="text-base font-bold text-white">IDアカウント登録・ログイン</h2>
+              <h2 className="text-base font-bold text-white">アカウント登録・同期設定</h2>
               <p className="text-xs text-slate-400">13歳以下でもOK・メールアドレス不要でPC＆スマホ同期</p>
             </div>
           </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setShowServerSetup((v) => !v)}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
-              title="クラウド接続設定（Supabase）"
-            >
-              <Settings2 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
-        {showServerSetup ? (
+        {/* Top 3-section switcher */}
+        <div className="mb-5 grid grid-cols-3 gap-1 rounded-2xl bg-white/[0.05] p-1">
+          <button
+            type="button"
+            onClick={() => setSection('auth')}
+            disabled={!isConfigured}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors disabled:opacity-40 ${
+              section === 'auth'
+                ? 'bg-indigo-500 text-white shadow'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <UserPlus className="h-3.5 w-3.5" />
+            ID登録・ログイン
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('setup')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors ${
+              section === 'setup'
+                ? 'bg-indigo-500 text-white shadow'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+            クラウド接続設定
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('guide')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors ${
+              section === 'guide'
+                ? 'bg-cyan-500 text-slate-950 shadow'
+                : 'text-cyan-300 hover:bg-cyan-500/10'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            PC・スマホ完全ガイド
+          </button>
+        </div>
+
+        {section === 'guide' ? (
+          <div className="space-y-4 text-xs leading-relaxed text-slate-300">
+            <div className="rounded-2xl bg-gradient-to-br from-indigo-500/15 to-cyan-500/10 p-4 ring-1 ring-indigo-500/30">
+              <p className="text-sm font-bold text-white">
+                PC・スマホ共通アクセスURL
+              </p>
+              <p className="mt-1 break-all font-mono text-cyan-300">
+                https://amapchiba-png.github.io/melosync/
+              </p>
+            </div>
+
+            {/* PC Guide */}
+            <div className="rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/[0.07]">
+              <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-indigo-300">
+                <Laptop className="h-4 w-4" />
+                1. パソコン（Windows）での使い方
+              </h3>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  <strong>起動</strong>：デスクトップの <strong>「MeloSync」</strong> アイコンからブラウザ枠なしの専用アプリとして起動できます（タスクバーにピン留めもOK）。
+                </li>
+                <li>
+                  <strong>音楽を追加</strong>：<strong>「音楽ファイルを追加」</strong> ボタン、または曲ファイルを画面に <strong>ドラッグ＆ドロップ</strong>（MP3 / MPEG / MP4 / M4A / WAV / OGG / FLAC 対応）。
+                </li>
+                <li>
+                  <strong>プレイリスト作成</strong>：左メニュー <strong>「＋ 新規作成」</strong> で作成し、各曲右側の <strong>≡+</strong> ボタンで追加します。
+                </li>
+                <li>
+                  <strong>曲順の並び替え</strong>：「すべての曲」でもプレイリスト内でも、左端（<strong>⋮⋮</strong>）をドラッグ、または右側の <strong>↑ / ↓</strong> ボタンで自由に変更できます。
+                </li>
+                <li>
+                  <strong>再生機能</strong>：下部バーでシャッフル・リピート（オフ / 全曲 / 1曲）・シーク・音量を操作できます。
+                </li>
+              </ul>
+            </div>
+
+            {/* Smartphone Guide */}
+            <div className="rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/[0.07]">
+              <h3 className="mb-2 flex items-center gap-2 text-sm font-bold text-cyan-300">
+                <Smartphone className="h-4 w-4" />
+                2. スマホ（iPhone / Android）での使い方＆同期手順
+              </h3>
+              <ol className="list-decimal space-y-2 pl-5">
+                <li>
+                  <strong>アプリ化する（Safari / Chrome の枠を消す）</strong>：
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-400">
+                    <li><strong>iPhone (Safari)</strong>：上のURLを開く → 共有ボタン（□に↑）→ <strong>「ホーム画面に追加」</strong> → <strong>「追加」</strong></li>
+                    <li><strong>Android (Chrome)</strong>：上のURLを開く → メニュー → <strong>「アプリとしてインストール」</strong></li>
+                  </ul>
+                </li>
+                <li>
+                  <strong>クラウドに接続する（初回1回だけ）</strong>：
+                  ホーム画面のMeloSyncを開き、右上 <strong>「アカウント」</strong> → <strong>「クラウド接続設定」</strong> タブに、PCと同じ <strong>API URL</strong> と <strong>Publishable key</strong> を入力して保存します。
+                </li>
+                <li>
+                  <strong>ログインして同期する</strong>：
+                  <strong>「ID登録・ログイン」</strong> タブ → <strong>「登録済みIDでログイン」</strong> を選び、PCで作った <strong>ユーザーID</strong> と <strong>パスワード</strong> を入力すると、曲とプレイリストが自動同期されます！
+                </li>
+                <li>
+                  <strong>スマホでの操作</strong>：
+                  曲をタップで再生（2回目以降は端末キャッシュから即再生）。下部バーをタップで全画面プレイヤーになり、ロック画面操作にも対応しています。曲順変更は右側の <strong>↑ / ↓</strong> ボタンで操作できます。
+                </li>
+              </ol>
+            </div>
+
+            {/* Under-13 & Tips */}
+            <div className="rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/[0.07]">
+              <h3 className="mb-2 text-sm font-bold text-emerald-300">
+                3. 13歳以下のお子さん・家族での利用＆コツ
+              </h3>
+              <ul className="list-disc space-y-1.5 pl-5">
+                <li>
+                  <strong>メール・Googleアカウント不要</strong>：同じクラウド接続のまま、人ごとに別の <strong>ユーザーID＋パスワード</strong> を登録すれば、それぞれ専用のプレイリストを持てます。
+                </li>
+                <li>
+                  <strong>すぐ最新を反映したいとき</strong>：別端末で曲を追加・並び替えした直後は、メニューの <strong>「今すぐ同期」</strong> を押すと即反映されます。
+                </li>
+                <li>
+                  <strong>アイコンの意味</strong>：緑の雲マーク（☁）＝クラウド同期済み、ハードディスク＝この端末のみ保存中。
+                </li>
+              </ul>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setSection(isConfigured ? 'auth' : 'setup')}
+                className="rounded-xl bg-indigo-500 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-400"
+              >
+                {isConfigured ? 'ID登録・ログインへ' : 'クラウド接続設定へ'}
+              </button>
+            </div>
+          </div>
+        ) : section === 'setup' ? (
           <div className="space-y-4">
             <div className="space-y-2 rounded-2xl bg-white/[0.03] p-4 text-xs leading-relaxed text-slate-300 ring-1 ring-white/[0.06]">
               <p className="font-semibold text-indigo-300">
@@ -497,7 +631,7 @@ export function AccountAuthModal({
                 {isConfigured && (
                   <button
                     type="button"
-                    onClick={() => setShowServerSetup(false)}
+                    onClick={() => setSection('auth')}
                     className="rounded-xl px-4 py-2 text-xs font-medium text-slate-400 hover:bg-white/[0.06] hover:text-white"
                   >
                     ログイン画面に戻る

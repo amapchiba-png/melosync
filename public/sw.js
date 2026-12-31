@@ -1,4 +1,4 @@
-const CACHE_NAME = 'melosync-shell-v1';
+const CACHE_NAME = 'melosync-shell-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -12,7 +12,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) => k.startsWith('melosync-') && k !== CACHE_NAME)
+          .map((k) => caches.delete(k))
+      )
     )
   );
   self.clients.claim();
@@ -24,12 +28,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Never intercept Google APIs or external auth hosts
+  // Never intercept external APIs (Supabase / Google) or other GitHub Pages apps
   if (url.origin !== self.location.origin) {
     return;
   }
 
-  // Network-first for HTML navigation, cache-first for static assets
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req)

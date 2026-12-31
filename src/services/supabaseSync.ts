@@ -14,15 +14,26 @@ export interface SupabaseConfig {
   anonKey: string;
 }
 
+export function normalizeSupabaseUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.origin;
+  } catch {
+    return trimmed.replace(/\/+(rest|auth|storage)\/v\d+.*$/i, '').replace(/\/+$/, '');
+  }
+}
+
 export function getSavedSupabaseConfig(): SupabaseConfig {
   const envUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
   const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
   if (envUrl && envKey) {
-    return { url: envUrl, anonKey: envKey };
+    return { url: normalizeSupabaseUrl(envUrl), anonKey: envKey };
   }
   try {
     return {
-      url: localStorage.getItem(SUPABASE_URL_KEY)?.trim() ?? '',
+      url: normalizeSupabaseUrl(localStorage.getItem(SUPABASE_URL_KEY) ?? ''),
       anonKey: localStorage.getItem(SUPABASE_ANON_KEY)?.trim() ?? '',
     };
   } catch {
@@ -32,7 +43,7 @@ export function getSavedSupabaseConfig(): SupabaseConfig {
 
 export function saveSupabaseConfig(config: SupabaseConfig): void {
   try {
-    const url = config.url.trim().replace(/\/+$/, '');
+    const url = normalizeSupabaseUrl(config.url);
     const anonKey = config.anonKey.trim();
     if (url && anonKey) {
       localStorage.setItem(SUPABASE_URL_KEY, url);
@@ -54,7 +65,8 @@ export function hasSupabaseConfig(): boolean {
 }
 
 function getClient(override?: SupabaseConfig): SupabaseClient {
-  const cfg = override ?? getSavedSupabaseConfig();
+  const raw = override ?? getSavedSupabaseConfig();
+  const cfg = { url: normalizeSupabaseUrl(raw.url), anonKey: raw.anonKey.trim() };
   if (!cfg.url || !cfg.anonKey) {
     throw new Error('SupabaseのURLとAnon Keyが設定されていません。');
   }
@@ -83,12 +95,12 @@ export function validateUsername(raw: string): { ok: true; clean: string } | { o
 }
 
 function usernameToSyntheticEmail(username: string): string {
-  return `${username.toLowerCase()}@melosync.local`;
+  return `${username.toLowerCase()}@melosync.app`;
 }
 
 function extractAppUser(user: { id: string; email?: string; user_metadata?: Record<string, unknown> }): AppUser {
   const metaUsername = typeof user.user_metadata?.username === 'string' ? user.user_metadata.username : '';
-  const fromEmail = (user.email ?? '').replace(/@melosync\.local$/i, '');
+  const fromEmail = (user.email ?? '').replace(/@melosync\.(local|app)$/i, '');
   const username = metaUsername || fromEmail || 'user';
   const displayName =
     (typeof user.user_metadata?.display_name === 'string' && user.user_metadata.display_name.trim()) ||

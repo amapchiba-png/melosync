@@ -83,6 +83,7 @@ export default function App() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [googleUser, setGoogleUser] = useState<GoogleUser | null>(null);
   const [syncState, setSyncState] = useState<SyncState>('local');
+  const [syncError, setSyncError] = useState<string | null>(null);
   const driveFolderIdRef = useRef<string | null>(null);
   const remoteLibraryFileIdRef = useRef<string | null>(null);
 
@@ -115,15 +116,19 @@ export default function App() {
   const pushToast = useCallback((message: string, tone: Toast['tone'] = 'info') => {
     const id = generateId();
     setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 4200);
+    window.setTimeout(
+      () => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      },
+      tone === 'error' ? 9500 : 4200
+    );
   }, []);
 
   // Full sync with Supabase (ID+Password account)
   const runSupabaseSync = useCallback(
     async (user: AppUser, currentLib: LibraryData) => {
       setSyncState('syncing');
+      setSyncError(null);
       try {
         const remoteLib = await loadSupabaseLibrary(user.id);
         let merged = remoteLib ? mergeLibraries(currentLib, remoteLib) : { ...currentLib };
@@ -163,14 +168,14 @@ export default function App() {
         setLibrary(merged);
         await saveLocalLibrary(merged);
         setSyncState('synced');
+        setSyncError(null);
         pushToast('クラウドと同期しました！', 'success');
       } catch (err) {
         setUploadStatus(null);
         setSyncState('error');
-        pushToast(
-          err instanceof Error ? err.message : 'クラウド同期に失敗しました。',
-          'error'
-        );
+        const msg = err instanceof Error ? err.message : 'クラウド同期に失敗しました。';
+        setSyncError(msg);
+        pushToast(msg, 'error');
       }
     },
     [pushToast]
@@ -736,6 +741,7 @@ export default function App() {
         googleUser={googleUser}
         appUser={appUser}
         syncState={syncState}
+        syncError={syncError}
         hasClientId={Boolean(clientId)}
         onOpenAccountAuth={() => setIsAccountAuthOpen(true)}
         onGoogleLogin={() => void handleGoogleLogin()}

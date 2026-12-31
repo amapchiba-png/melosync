@@ -24,6 +24,7 @@ interface SidebarProps {
   googleUser: GoogleUser | null;
   appUser: AppUser | null;
   syncState: SyncState;
+  syncError: string | null;
   hasClientId: boolean;
   onOpenAccountAuth: () => void;
   onGoogleLogin: () => void;
@@ -45,6 +46,7 @@ export function Sidebar({
   googleUser,
   appUser,
   syncState,
+  syncError,
   hasClientId,
   onOpenAccountAuth,
   onGoogleLogin,
@@ -222,6 +224,12 @@ export function Sidebar({
               <Settings className="h-3.5 w-3.5" />
             </button>
           </div>
+
+          {syncState === 'error' && syncError && (
+            <p className="mb-2.5 break-words rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-[11px] leading-snug text-rose-200 ring-1 ring-rose-500/30">
+              {syncError}
+            </p>
+          )}
 
           {appUser ? (
             <div className="space-y-2.5">

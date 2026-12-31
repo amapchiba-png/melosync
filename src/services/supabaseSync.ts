@@ -287,6 +287,8 @@ export const SUPABASE_SETUP_SQL = `create table if not exists public.melosync_li
   updated_at timestamptz not null default now()
 );
 alter table public.melosync_libraries enable row level security;
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.melosync_libraries to authenticated;
 drop policy if exists "Users can manage own library" on public.melosync_libraries;
 create policy "Users can manage own library" on public.melosync_libraries
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

@@ -334,8 +334,12 @@ export function mergeLibraries(local: LibraryData, remote: LibraryData): Library
     const existing = trackMap.get(t.id);
     if (!existing) {
       trackMap.set(t.id, t);
-    } else if (!existing.driveFileId && t.driveFileId) {
-      trackMap.set(t.id, t);
+    } else {
+      trackMap.set(t.id, {
+        ...existing,
+        driveFileId: existing.driveFileId || t.driveFileId,
+        supabasePath: existing.supabasePath || t.supabasePath,
+      });
     }
   }
 

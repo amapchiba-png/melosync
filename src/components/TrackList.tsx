@@ -262,9 +262,9 @@ export function TrackList({
                     >
                       {track.title}
                     </p>
-                    {track.driveFileId ? (
+                    {track.driveFileId || track.supabasePath ? (
                       <span
-                        title="Googleドライブに同期済み"
+                        title="クラウドに同期済み"
                         className="inline-flex shrink-0 items-center text-emerald-400/80"
                       >
                         <Cloud className="h-3.5 w-3.5" />

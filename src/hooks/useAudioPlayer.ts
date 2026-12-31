@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RepeatMode, Track } from '../types';
 import { getAudioBlob, saveAudioBlob } from '../services/localDb';
 import { downloadAudioFromDrive } from '../services/googleDrive';
+import { downloadAudioFromSupabase } from '../services/supabaseSync';
 
 interface UseAudioPlayerOptions {
   tracksById: Map<string, Track>;
   accessToken: string | null;
+  hasAppAccount: boolean;
   onError: (message: string) => void;
 }
 
@@ -18,7 +20,12 @@ function shuffleIds(ids: string[], keepFirstId?: string): string[] {
   return keepFirstId && ids.includes(keepFirstId) ? [keepFirstId, ...rest] : rest;
 }
 
-export function useAudioPlayer({ tracksById, accessToken, onError }: UseAudioPlayerOptions) {
+export function useAudioPlayer({
+  tracksById,
+  accessToken,
+  hasAppAccount,
+  onError,
+}: UseAudioPlayerOptions) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
 
@@ -40,9 +47,17 @@ export function useAudioPlayer({ tracksById, accessToken, onError }: UseAudioPla
     currentTrackId,
     repeatMode,
     accessToken,
+    hasAppAccount,
     tracksById,
   });
-  stateRef.current = { playQueue, currentTrackId, repeatMode, accessToken, tracksById };
+  stateRef.current = {
+    playQueue,
+    currentTrackId,
+    repeatMode,
+    accessToken,
+    hasAppAccount,
+    tracksById,
+  };
 
   // Initialize singleton HTMLAudioElement
   if (!audioRef.current && typeof Audio !== 'undefined') {
@@ -67,13 +82,16 @@ export function useAudioPlayer({ tracksById, accessToken, onError }: UseAudioPla
         let blob = await getAudioBlob(trackId);
         if (!blob) {
           const token = stateRef.current.accessToken;
-          if (track.driveFileId && token) {
+          if (track.supabasePath && stateRef.current.hasAppAccount) {
+            blob = await downloadAudioFromSupabase(track.supabasePath);
+            await saveAudioBlob(trackId, blob);
+          } else if (track.driveFileId && token) {
             blob = await downloadAudioFromDrive(token, track.driveFileId);
             await saveAudioBlob(trackId, blob);
           } else {
             throw new Error(
-              track.driveFileId
-                ? 'この曲を再生するにはGoogleアカウントにログインしてください。'
+              track.supabasePath || track.driveFileId
+                ? 'この曲を再生するにはアカウントにログインしてください。'
                 : 'この端末に音声ファイルが見つかりません。'
             );
           }

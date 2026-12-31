@@ -11,6 +11,8 @@ export interface Track {
   createdAt: number;
   /** Present once synced to Google Drive */
   driveFileId?: string;
+  /** Present once synced to Supabase Storage (ID+Password account) */
+  supabasePath?: string;
 }
 
 export interface Playlist {
@@ -34,6 +36,12 @@ export interface GoogleUser {
   email: string;
   name: string;
   picture?: string;
+}
+
+export interface AppUser {
+  id: string;
+  username: string;
+  displayName: string;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';

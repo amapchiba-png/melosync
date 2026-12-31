@@ -9,9 +9,10 @@ import {
   Plus,
   RefreshCw,
   Settings,
+  UserPlus,
   X,
 } from 'lucide-react';
-import type { ActiveView, GoogleUser, Playlist, SyncState } from '../types';
+import type { ActiveView, AppUser, GoogleUser, Playlist, SyncState } from '../types';
 import { ART_GRADIENTS } from '../utils/format';
 
 interface SidebarProps {
@@ -21,10 +22,12 @@ interface SidebarProps {
   onSelectView: (view: ActiveView) => void;
   onOpenCreatePlaylist: () => void;
   googleUser: GoogleUser | null;
+  appUser: AppUser | null;
   syncState: SyncState;
   hasClientId: boolean;
+  onOpenAccountAuth: () => void;
   onGoogleLogin: () => void;
-  onGoogleLogout: () => void;
+  onLogout: () => void;
   onManualSync: () => void;
   onOpenGoogleSettings: () => void;
   showInstallButton: boolean;
@@ -40,10 +43,12 @@ export function Sidebar({
   onSelectView,
   onOpenCreatePlaylist,
   googleUser,
+  appUser,
   syncState,
   hasClientId,
+  onOpenAccountAuth,
   onGoogleLogin,
-  onGoogleLogout,
+  onLogout,
   onManualSync,
   onOpenGoogleSettings,
   showInstallButton,
@@ -56,13 +61,17 @@ export function Sidebar({
     onCloseMobile();
   };
 
+  const isLoggedIn = Boolean(appUser || googleUser);
+
   const syncLabel =
     syncState === 'synced'
-      ? 'Googleドライブ同期済み'
+      ? appUser
+        ? 'クラウド同期済み'
+        : 'Googleドライブ同期済み'
       : syncState === 'syncing'
         ? '同期中...'
         : syncState === 'connecting'
-          ? 'Googleに接続中...'
+          ? '接続中...'
           : syncState === 'error'
             ? '同期エラー'
             : 'ローカル保存モード';
@@ -190,7 +199,7 @@ export function Sidebar({
         <div className="rounded-2xl bg-white/[0.03] p-3 ring-1 ring-white/[0.06]">
           <div className="mb-2.5 flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300">
-              {googleUser ? (
+              {isLoggedIn ? (
                 <Cloud
                   className={`h-3.5 w-3.5 ${
                     syncState === 'syncing'
@@ -206,15 +215,46 @@ export function Sidebar({
               {syncLabel}
             </span>
             <button
-              onClick={onOpenGoogleSettings}
+              onClick={appUser ? onOpenAccountAuth : onOpenGoogleSettings}
               className="rounded-lg p-1 text-slate-400 transition-colors hover:bg-white/[0.08] hover:text-white"
-              title="Google連携設定"
+              title="クラウド連携設定"
             >
               <Settings className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {googleUser ? (
+          {appUser ? (
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-500 text-xs font-bold text-white">
+                  {appUser.displayName.slice(0, 1).toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-semibold text-white">{appUser.displayName}</p>
+                  <p className="truncate text-[11px] text-slate-400">ID: {appUser.username}</p>
+                </div>
+              </div>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={onManualSync}
+                  disabled={syncState === 'syncing'}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-indigo-500/15 px-2.5 py-1.5 text-xs font-medium text-indigo-300 transition-colors hover:bg-indigo-500/25 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
+                  />
+                  今すぐ同期
+                </button>
+                <button
+                  onClick={onLogout}
+                  className="flex items-center justify-center rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                  title="ログアウト"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : googleUser ? (
             <div className="space-y-2.5">
               <div className="flex items-center gap-2.5">
                 {googleUser.picture ? (
@@ -246,7 +286,7 @@ export function Sidebar({
                   今すぐ同期
                 </button>
                 <button
-                  onClick={onGoogleLogout}
+                  onClick={onLogout}
                   className="flex items-center justify-center rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-xs text-slate-400 transition-colors hover:bg-rose-500/15 hover:text-rose-300"
                   title="ログアウト"
                 >
@@ -257,15 +297,26 @@ export function Sidebar({
           ) : (
             <div className="space-y-2">
               <p className="text-[11px] leading-relaxed text-slate-400">
-                GoogleログインでPC・スマホ間の曲とプレイリストを同期できます。
+                ID＋パスワード登録なら13歳以下でもPC・スマホ同期できます。
               </p>
+              <button
+                onClick={() => {
+                  onOpenAccountAuth();
+                  onCloseMobile();
+                }}
+                disabled={syncState === 'connecting'}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-sm transition-all hover:bg-indigo-400 active:scale-[0.98] disabled:opacity-60"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                IDで登録・ログイン
+              </button>
               <button
                 onClick={hasClientId ? onGoogleLogin : onOpenGoogleSettings}
                 disabled={syncState === 'connecting'}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-slate-900 shadow-sm transition-all hover:bg-slate-100 active:scale-[0.98] disabled:opacity-60"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/[0.08] px-3 py-2 text-xs font-medium text-slate-200 transition-all hover:bg-white/[0.14] active:scale-[0.98] disabled:opacity-60"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                {hasClientId ? 'Googleでログイン' : 'Google連携を設定'}
+                {hasClientId ? 'Googleでログイン' : 'Googleドライブ連携'}
               </button>
             </div>
           )}

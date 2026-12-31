@@ -10,7 +10,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { ActiveView, GoogleUser, LibraryData, Playlist, SyncState, Track } from './types';
+import type { ActiveView, AppUser, GoogleUser, LibraryData, Playlist, SyncState, Track } from './types';
 import {
   deleteAudioBlob,
   EMPTY_LIBRARY,
@@ -32,6 +32,19 @@ import {
   saveRemoteLibrary,
   uploadAudioToDrive,
 } from './services/googleDrive';
+import {
+  deleteAudioFromSupabase,
+  getSavedSupabaseConfig,
+  loadSupabaseLibrary,
+  restoreSupabaseSession,
+  saveSupabaseConfig,
+  saveSupabaseLibrary,
+  signInWithId,
+  signOutSupabase,
+  signUpWithId,
+  uploadAudioToSupabase,
+  type SupabaseConfig,
+} from './services/supabaseSync';
 import { extractAudioMetadata } from './utils/audioMetadata';
 import { ART_GRADIENTS, formatTime, generateId, hashToAccentIndex } from './utils/format';
 import { useAudioPlayer } from './hooks/useAudioPlayer';
@@ -39,7 +52,12 @@ import { usePwaInstall } from './hooks/usePwaInstall';
 import { Sidebar } from './components/Sidebar';
 import { TrackList } from './components/TrackList';
 import { PlayerBar } from './components/PlayerBar';
-import { GoogleSettingsModal, InstallGuideModal, PlaylistModal } from './components/Modals';
+import {
+  AccountAuthModal,
+  GoogleSettingsModal,
+  InstallGuideModal,
+  PlaylistModal,
+} from './components/Modals';
 
 interface Toast {
   id: string;
@@ -52,6 +70,13 @@ export default function App() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>({ type: 'all' });
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Supabase ID+Password Account state (Under-13 friendly, no email required)
+  const [supabaseConfig, setSupabaseConfig] = useState<SupabaseConfig>(() =>
+    getSavedSupabaseConfig()
+  );
+  const [appUser, setAppUser] = useState<AppUser | null>(null);
+  const [isAuthBusy, setIsAuthBusy] = useState(false);
 
   // Google Drive Auth & Sync state
   const [clientId, setClientId] = useState<string>(() => getSavedClientId());
@@ -75,6 +100,7 @@ export default function App() {
     addTrackId?: string;
   }>({ isOpen: false, mode: 'create' });
   const [isGoogleSettingsOpen, setIsGoogleSettingsOpen] = useState(false);
+  const [isAccountAuthOpen, setIsAccountAuthOpen] = useState(false);
   const [isInstallGuideOpen, setIsInstallGuideOpen] = useState(false);
   const pwa = usePwaInstall();
 
@@ -94,26 +120,105 @@ export default function App() {
     }, 4200);
   }, []);
 
-  // Load local library on mount
+  // Full sync with Supabase (ID+Password account)
+  const runSupabaseSync = useCallback(
+    async (user: AppUser, currentLib: LibraryData) => {
+      setSyncState('syncing');
+      try {
+        const remoteLib = await loadSupabaseLibrary(user.id);
+        let merged = remoteLib ? mergeLibraries(currentLib, remoteLib) : { ...currentLib };
+
+        // Upload any local tracks that don't yet have a supabasePath
+        const unsynced = merged.tracks.filter((t) => !t.supabasePath);
+        if (unsynced.length > 0) {
+          for (let i = 0; i < unsynced.length; i++) {
+            const track = unsynced[i];
+            const blob = await getAudioBlob(track.id);
+            if (!blob) continue;
+
+            setUploadStatus({
+              label: `クラウドへ同期中 (${i + 1}/${unsynced.length}): ${track.title}`,
+              percent: Math.round(((i + 0.5) / unsynced.length) * 100),
+            });
+
+            const storagePath = await uploadAudioToSupabase(
+              user.id,
+              track.id,
+              blob,
+              track.fileName,
+              track.mimeType
+            );
+
+            merged = {
+              ...merged,
+              tracks: merged.tracks.map((t) =>
+                t.id === track.id ? { ...t, supabasePath: storagePath } : t
+              ),
+            };
+          }
+          setUploadStatus(null);
+        }
+
+        await saveSupabaseLibrary(user.id, merged);
+        setLibrary(merged);
+        await saveLocalLibrary(merged);
+        setSyncState('synced');
+        pushToast('クラウドと同期しました！', 'success');
+      } catch (err) {
+        setUploadStatus(null);
+        setSyncState('error');
+        pushToast(
+          err instanceof Error ? err.message : 'クラウド同期に失敗しました。',
+          'error'
+        );
+      }
+    },
+    [pushToast]
+  );
+
+  // Load local library & restore Supabase session on mount
   useEffect(() => {
+    let active = true;
     loadLocalLibrary()
-      .then((data) => {
+      .then(async (data) => {
+        if (!active) return;
         setLibrary(data);
         setIsLoaded(true);
+
+        const restored = await restoreSupabaseSession();
+        if (active && restored) {
+          setAppUser(restored);
+          void runSupabaseSync(restored, data);
+        }
       })
       .catch(() => {
-        setIsLoaded(true);
+        if (active) setIsLoaded(true);
       });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [runSupabaseSync]);
 
-  // Persist to IndexedDB & push to Google Drive when signed in
+  // Persist to IndexedDB & push to active cloud (Supabase or Google Drive)
   const persistLibrary = useCallback(
     async (next: LibraryData, syncToCloud = true) => {
       const updated: LibraryData = { ...next, updatedAt: Date.now() };
       setLibrary(updated);
       await saveLocalLibrary(updated);
 
-      if (syncToCloud && accessToken && driveFolderIdRef.current) {
+      if (syncToCloud && appUser) {
+        try {
+          setSyncState('syncing');
+          await saveSupabaseLibrary(appUser.id, updated);
+          setSyncState('synced');
+        } catch (err) {
+          setSyncState('error');
+          pushToast(
+            err instanceof Error ? err.message : 'クラウドへの保存に失敗しました。',
+            'error'
+          );
+        }
+      } else if (syncToCloud && accessToken && driveFolderIdRef.current) {
         try {
           setSyncState('syncing');
           const fileId = await saveRemoteLibrary(
@@ -133,7 +238,7 @@ export default function App() {
         }
       }
     },
-    [accessToken, pushToast]
+    [accessToken, appUser, pushToast]
   );
 
   // Full sync with Google Drive
@@ -235,7 +340,60 @@ export default function App() {
     [clientId, library, pushToast, runFullSync]
   );
 
-  const handleGoogleLogout = useCallback(() => {
+  const handleSaveSupabaseConfig = useCallback((cfg: SupabaseConfig) => {
+    setSupabaseConfig(cfg);
+    saveSupabaseConfig(cfg);
+    pushToast('クラウド接続設定を保存しました。', 'success');
+  }, [pushToast]);
+
+  const handleAccountSignUp = useCallback(
+    async (username: string, password: string, displayName: string) => {
+      setIsAuthBusy(true);
+      setSyncState('connecting');
+      try {
+        const user = await signUpWithId(username, password, displayName);
+        setAppUser(user);
+        setGoogleUser(null);
+        setAccessToken(null);
+        await runSupabaseSync(user, library);
+      } catch (err) {
+        setSyncState('local');
+        throw err;
+      } finally {
+        setIsAuthBusy(false);
+      }
+    },
+    [library, runSupabaseSync]
+  );
+
+  const handleAccountSignIn = useCallback(
+    async (username: string, password: string) => {
+      setIsAuthBusy(true);
+      setSyncState('connecting');
+      try {
+        const user = await signInWithId(username, password);
+        setAppUser(user);
+        setGoogleUser(null);
+        setAccessToken(null);
+        await runSupabaseSync(user, library);
+      } catch (err) {
+        setSyncState('local');
+        throw err;
+      } finally {
+        setIsAuthBusy(false);
+      }
+    },
+    [library, runSupabaseSync]
+  );
+
+  const handleLogout = useCallback(() => {
+    if (appUser) {
+      void signOutSupabase();
+      setAppUser(null);
+      setSyncState('local');
+      pushToast('ログアウトしました。', 'info');
+      return;
+    }
     if (accessToken) {
       revokeGoogleToken(accessToken);
     }
@@ -245,7 +403,7 @@ export default function App() {
     remoteLibraryFileIdRef.current = null;
     setSyncState('local');
     pushToast('Googleアカウントからログアウトしました。', 'info');
-  }, [accessToken, pushToast]);
+  }, [accessToken, appUser, pushToast]);
 
   const handleSaveClientIdAndConnect = useCallback(
     (newClientId: string) => {
@@ -284,6 +442,7 @@ export default function App() {
   const player = useAudioPlayer({
     tracksById,
     accessToken,
+    hasAppAccount: Boolean(appUser),
     onError: (msg) => pushToast(msg, 'error'),
   });
 
@@ -317,7 +476,27 @@ export default function App() {
         await saveAudioBlob(trackId, file);
 
         let driveFileId: string | undefined;
-        if (accessToken && driveFolderIdRef.current) {
+        let supabasePath: string | undefined;
+        if (appUser) {
+          try {
+            setUploadStatus({
+              label: `クラウドへアップロード中 (${i + 1}/${files.length}): ${meta.title}`,
+              percent: 55,
+            });
+            supabasePath = await uploadAudioToSupabase(
+              appUser.id,
+              trackId,
+              file,
+              file.name,
+              file.type || 'audio/mpeg'
+            );
+          } catch {
+            pushToast(
+              `「${meta.title}」のクラウド保存に失敗しました（ローカルには保存済み）`,
+              'error'
+            );
+          }
+        } else if (accessToken && driveFolderIdRef.current) {
           try {
             driveFileId = await uploadAudioToDrive(
               accessToken,
@@ -331,7 +510,7 @@ export default function App() {
                   percent,
                 })
             );
-          } catch (err) {
+          } catch {
             pushToast(
               `「${meta.title}」のクラウド保存に失敗しました（ローカルには保存済み）`,
               'error'
@@ -351,6 +530,7 @@ export default function App() {
           accentIndex: meta.accentIndex,
           createdAt: Date.now() + i,
           driveFileId,
+          supabasePath,
         });
       }
 
@@ -378,7 +558,7 @@ export default function App() {
 
       pushToast(`${addedTracks.length}曲を追加しました！`, 'success');
     },
-    [accessToken, activePlaylist, library, persistLibrary, pushToast]
+    [accessToken, activePlaylist, appUser, library, persistLibrary, pushToast]
   );
 
   // Playlist CRUD
@@ -499,6 +679,9 @@ export default function App() {
       }
 
       await deleteAudioBlob(trackId);
+      if (track.supabasePath && appUser) {
+        void deleteAudioFromSupabase(track.supabasePath);
+      }
       if (track.driveFileId && accessToken) {
         void deleteDriveFile(accessToken, track.driveFileId);
       }
@@ -513,7 +696,7 @@ export default function App() {
       });
       pushToast(`「${track.title}」を削除しました。`, 'info');
     },
-    [accessToken, library, persistLibrary, pushToast, tracksById]
+    [accessToken, appUser, library, persistLibrary, pushToast, tracksById]
   );
 
   const handlePlayAll = (shuffleStart = false) => {
@@ -542,11 +725,19 @@ export default function App() {
         onSelectView={setActiveView}
         onOpenCreatePlaylist={() => setPlaylistModal({ isOpen: true, mode: 'create' })}
         googleUser={googleUser}
+        appUser={appUser}
         syncState={syncState}
         hasClientId={Boolean(clientId)}
+        onOpenAccountAuth={() => setIsAccountAuthOpen(true)}
         onGoogleLogin={() => void handleGoogleLogin()}
-        onGoogleLogout={handleGoogleLogout}
-        onManualSync={() => accessToken && void runFullSync(accessToken, library)}
+        onLogout={handleLogout}
+        onManualSync={() => {
+          if (appUser) {
+            void runSupabaseSync(appUser, library);
+          } else if (accessToken) {
+            void runFullSync(accessToken, library);
+          }
+        }}
         onOpenGoogleSettings={() => setIsGoogleSettingsOpen(true)}
         showInstallButton={!pwa.isStandalone}
         onInstallApp={() => void handleInstallApp()}
@@ -569,21 +760,23 @@ export default function App() {
             </button>
 
             <button
-              onClick={() =>
-                googleUser
-                  ? accessToken && void runFullSync(accessToken, library)
-                  : clientId
-                    ? void handleGoogleLogin()
-                    : setIsGoogleSettingsOpen(true)
-              }
+              onClick={() => {
+                if (appUser) {
+                  void runSupabaseSync(appUser, library);
+                } else if (googleUser && accessToken) {
+                  void runFullSync(accessToken, library);
+                } else {
+                  setIsAccountAuthOpen(true);
+                }
+              }}
               className="flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-200"
             >
               <Cloud
                 className={`h-3.5 w-3.5 ${
-                  googleUser ? 'text-emerald-400' : 'text-slate-400'
+                  appUser || googleUser ? 'text-emerald-400' : 'text-slate-400'
                 }`}
               />
-              {googleUser ? '同期' : 'Google連携'}
+              {appUser || googleUser ? '同期' : 'アカウント'}
             </button>
           </div>
 
@@ -749,6 +942,16 @@ export default function App() {
         initialDescription={playlistModal.playlist?.description}
         onClose={() => setPlaylistModal({ isOpen: false, mode: 'create' })}
         onSubmit={(name, desc) => void handleCreateOrEditPlaylist(name, desc)}
+      />
+
+      <AccountAuthModal
+        isOpen={isAccountAuthOpen}
+        supabaseConfig={supabaseConfig}
+        isBusy={isAuthBusy}
+        onClose={() => setIsAccountAuthOpen(false)}
+        onSaveSupabaseConfig={handleSaveSupabaseConfig}
+        onSignUp={handleAccountSignUp}
+        onSignIn={handleAccountSignIn}
       />
 
       <GoogleSettingsModal

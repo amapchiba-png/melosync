@@ -28,7 +28,7 @@ interface TrackListProps {
   onAddTrackToPlaylist: (trackId: string, playlistId: string) => void;
   onRemoveTrackFromPlaylist: (trackId: string, playlistId: string) => void;
   onDeleteTrack: (trackId: string) => void;
-  onReorderPlaylist: (playlistId: string, fromIndex: number, toIndex: number) => void;
+  onReorderTracks: (fromIndex: number, toIndex: number) => void;
   onCreatePlaylistForTrack: (trackId: string) => void;
 }
 
@@ -43,7 +43,7 @@ export function TrackList({
   onAddTrackToPlaylist,
   onRemoveTrackFromPlaylist,
   onDeleteTrack,
-  onReorderPlaylist,
+  onReorderTracks,
   onCreatePlaylistForTrack,
 }: TrackListProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -53,7 +53,7 @@ export function TrackList({
   const [openMenuTrackId, setOpenMenuTrackId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const canReorder = Boolean(activePlaylist) && searchQuery.trim() === '';
+  const canReorder = searchQuery.trim() === '';
 
   const filteredTracks = searchQuery.trim()
     ? tracks.filter((t) => {
@@ -84,8 +84,8 @@ export function TrackList({
   const handleTrackDrop = (targetIndex: number, e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (activePlaylist && dragTrackIndex !== null && dragTrackIndex !== targetIndex) {
-      onReorderPlaylist(activePlaylist.id, dragTrackIndex, targetIndex);
+    if (dragTrackIndex !== null && dragTrackIndex !== targetIndex) {
+      onReorderTracks(dragTrackIndex, targetIndex);
     }
     setDragTrackIndex(null);
     setDragOverIndex(null);
@@ -290,11 +290,11 @@ export function TrackList({
                   {formatTime(track.duration)}
                 </span>
 
-                {/* Reorder Up/Down Buttons (Great for Mobile & Quick Edit) */}
-                {canReorder && activePlaylist && (
+                {/* Reorder Up/Down Buttons (Works on both All Songs and Playlists) */}
+                {canReorder && tracks.length > 1 && (
                   <div className="flex items-center gap-0.5">
                     <button
-                      onClick={() => onReorderPlaylist(activePlaylist.id, idx, idx - 1)}
+                      onClick={() => onReorderTracks(idx, idx - 1)}
                       disabled={idx === 0}
                       className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-25"
                       title="1つ上へ"
@@ -302,7 +302,7 @@ export function TrackList({
                       <ArrowUp className="h-3.5 w-3.5" />
                     </button>
                     <button
-                      onClick={() => onReorderPlaylist(activePlaylist.id, idx, idx + 1)}
+                      onClick={() => onReorderTracks(idx, idx + 1)}
                       disabled={idx === tracks.length - 1}
                       className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-25"
                       title="1つ下へ"

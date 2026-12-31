@@ -326,11 +326,15 @@ export async function deleteDriveFile(accessToken: string, driveFileId: string):
  * Merges local and remote libraries so tracks/playlists created on PC and mobile don't overwrite each other.
  */
 export function mergeLibraries(local: LibraryData, remote: LibraryData): LibraryData {
+  // Preserve the newer library's custom track ordering
+  const primary = local.updatedAt >= remote.updatedAt ? local : remote;
+  const secondary = local.updatedAt >= remote.updatedAt ? remote : local;
+
   const trackMap = new Map<string, LibraryData['tracks'][number]>();
-  for (const t of remote.tracks) {
+  for (const t of primary.tracks) {
     trackMap.set(t.id, t);
   }
-  for (const t of local.tracks) {
+  for (const t of secondary.tracks) {
     const existing = trackMap.get(t.id);
     if (!existing) {
       trackMap.set(t.id, t);
@@ -357,7 +361,7 @@ export function mergeLibraries(local: LibraryData, remote: LibraryData): Library
   return {
     version: 1,
     updatedAt: Math.max(local.updatedAt, remote.updatedAt, Date.now()),
-    tracks: Array.from(trackMap.values()).sort((a, b) => b.createdAt - a.createdAt),
+    tracks: Array.from(trackMap.values()),
     playlists: Array.from(playlistMap.values()).sort((a, b) => a.createdAt - b.createdAt),
   };
 }

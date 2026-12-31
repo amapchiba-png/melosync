@@ -646,28 +646,37 @@ export default function App() {
     [library, persistLibrary, pushToast]
   );
 
-  const handleReorderPlaylist = useCallback(
-    async (playlistId: string, fromIndex: number, toIndex: number) => {
-      const target = library.playlists.find((p) => p.id === playlistId);
-      if (!target) return;
-      if (toIndex < 0 || toIndex >= target.trackIds.length || fromIndex === toIndex) return;
+  const handleReorderTracks = useCallback(
+    async (fromIndex: number, toIndex: number) => {
+      if (fromIndex === toIndex) return;
 
-      const nextIds = [...target.trackIds];
-      const [moved] = nextIds.splice(fromIndex, 1);
-      nextIds.splice(toIndex, 0, moved);
+      if (activePlaylist) {
+        if (toIndex < 0 || toIndex >= activePlaylist.trackIds.length) return;
+        const nextIds = [...activePlaylist.trackIds];
+        const [moved] = nextIds.splice(fromIndex, 1);
+        nextIds.splice(toIndex, 0, moved);
 
-      await persistLibrary({
-        ...library,
-        playlists: library.playlists.map((p) =>
-          p.id === playlistId ? { ...p, trackIds: nextIds, updatedAt: Date.now() } : p
-        ),
-      });
-
-      if (activePlaylist?.id === playlistId) {
+        await persistLibrary({
+          ...library,
+          playlists: library.playlists.map((p) =>
+            p.id === activePlaylist.id ? { ...p, trackIds: nextIds, updatedAt: Date.now() } : p
+          ),
+        });
         player.syncQueueOrder(nextIds);
+      } else {
+        if (toIndex < 0 || toIndex >= library.tracks.length) return;
+        const nextTracks = [...library.tracks];
+        const [moved] = nextTracks.splice(fromIndex, 1);
+        nextTracks.splice(toIndex, 0, moved);
+
+        await persistLibrary({
+          ...library,
+          tracks: nextTracks,
+        });
+        player.syncQueueOrder(nextTracks.map((t) => t.id));
       }
     },
-    [activePlaylist?.id, library, persistLibrary, player]
+    [activePlaylist, library, persistLibrary, player]
   );
 
   const handleDeleteTrack = useCallback(
@@ -899,9 +908,7 @@ export default function App() {
               void handleRemoveTrackFromPlaylist(trackId, playlistId)
             }
             onDeleteTrack={(trackId) => void handleDeleteTrack(trackId)}
-            onReorderPlaylist={(playlistId, from, to) =>
-              void handleReorderPlaylist(playlistId, from, to)
-            }
+            onReorderTracks={(from, to) => void handleReorderTracks(from, to)}
             onCreatePlaylistForTrack={(trackId) =>
               setPlaylistModal({ isOpen: true, mode: 'create', addTrackId: trackId })
             }

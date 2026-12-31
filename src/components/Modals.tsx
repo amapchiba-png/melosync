@@ -460,7 +460,8 @@ export function AccountAuthModal({
                   </div>
                 </li>
                 <li>
-                  <strong>Project Settings → API</strong> の Project URL と anon public key を下に入力して保存します。
+                  左下の歯車 <strong>Project Settings → Data API</strong> で <strong>Project URL</strong> をコピーし、
+                  <strong>Project Settings → API Keys</strong> で <strong>Publishable key</strong>（`sb_publishable_...`）をコピーして下に入力します（Legacyタブの `anon` キーでもOK）。
                 </li>
               </ol>
             </div>
@@ -481,14 +482,14 @@ export function AccountAuthModal({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-300">
-                  Supabase Anon Public Key
+                  Supabase Publishable Key（または anon key）
                 </label>
                 <input
                   type="text"
                   required
                   value={keyInput}
                   onChange={(e) => setKeyInput(e.target.value)}
-                  placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                  placeholder="sb_publishable_... または eyJhbGci..."
                   className="w-full rounded-xl bg-white/[0.06] px-3.5 py-2.5 font-mono text-xs text-white placeholder-slate-500 ring-1 ring-white/10 focus:outline-none focus:ring-indigo-500"
                 />
               </div>

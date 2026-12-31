@@ -1,0 +1,784 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Cloud,
+  Edit3,
+  ListMusic,
+  Menu,
+  Music,
+  Play,
+  Shuffle,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type { ActiveView, GoogleUser, LibraryData, Playlist, SyncState, Track } from './types';
+import {
+  deleteAudioBlob,
+  EMPTY_LIBRARY,
+  getAudioBlob,
+  loadLocalLibrary,
+  saveAudioBlob,
+  saveLocalLibrary,
+} from './services/localDb';
+import {
+  deleteDriveFile,
+  ensureAppFolder,
+  fetchGoogleUserInfo,
+  getSavedClientId,
+  loadRemoteLibrary,
+  mergeLibraries,
+  requestGoogleAccessToken,
+  revokeGoogleToken,
+  saveClientId,
+  saveRemoteLibrary,
+  uploadAudioToDrive,
+} from './services/googleDrive';
+import { extractAudioMetadata } from './utils/audioMetadata';
+import { ART_GRADIENTS, formatTime, generateId, hashToAccentIndex } from './utils/format';
+import { useAudioPlayer } from './hooks/useAudioPlayer';
+import { usePwaInstall } from './hooks/usePwaInstall';
+import { Sidebar } from './components/Sidebar';
+import { TrackList } from './components/TrackList';
+import { PlayerBar } from './components/PlayerBar';
+import { GoogleSettingsModal, InstallGuideModal, PlaylistModal } from './components/Modals';
+
+interface Toast {
+  id: string;
+  message: string;
+  tone: 'info' | 'success' | 'error';
+}
+
+export default function App() {
+  const [library, setLibrary] = useState<LibraryData>(EMPTY_LIBRARY);
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [activeView, setActiveView] = useState<ActiveView>({ type: 'all' });
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+
+  // Google Drive Auth & Sync state
+  const [clientId, setClientId] = useState<string>(() => getSavedClientId());
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [googleUser, setGoogleUser] = useState<GoogleUser | null>(null);
+  const [syncState, setSyncState] = useState<SyncState>('local');
+  const driveFolderIdRef = useRef<string | null>(null);
+  const remoteLibraryFileIdRef = useRef<string | null>(null);
+
+  // Upload progress & Toasts
+  const [uploadStatus, setUploadStatus] = useState<{ label: string; percent: number } | null>(
+    null
+  );
+  const [toasts, setToasts] = useState<Toast[]>([]);
+
+  // Modals
+  const [playlistModal, setPlaylistModal] = useState<{
+    isOpen: boolean;
+    mode: 'create' | 'edit';
+    playlist?: Playlist;
+    addTrackId?: string;
+  }>({ isOpen: false, mode: 'create' });
+  const [isGoogleSettingsOpen, setIsGoogleSettingsOpen] = useState(false);
+  const [isInstallGuideOpen, setIsInstallGuideOpen] = useState(false);
+  const pwa = usePwaInstall();
+
+  const handleInstallApp = useCallback(async () => {
+    if (pwa.canPromptNative) {
+      const accepted = await pwa.promptInstall();
+      if (accepted) return;
+    }
+    setIsInstallGuideOpen(true);
+  }, [pwa]);
+
+  const pushToast = useCallback((message: string, tone: Toast['tone'] = 'info') => {
+    const id = generateId();
+    setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  // Load local library on mount
+  useEffect(() => {
+    loadLocalLibrary()
+      .then((data) => {
+        setLibrary(data);
+        setIsLoaded(true);
+      })
+      .catch(() => {
+        setIsLoaded(true);
+      });
+  }, []);
+
+  // Persist to IndexedDB & push to Google Drive when signed in
+  const persistLibrary = useCallback(
+    async (next: LibraryData, syncToCloud = true) => {
+      const updated: LibraryData = { ...next, updatedAt: Date.now() };
+      setLibrary(updated);
+      await saveLocalLibrary(updated);
+
+      if (syncToCloud && accessToken && driveFolderIdRef.current) {
+        try {
+          setSyncState('syncing');
+          const fileId = await saveRemoteLibrary(
+            accessToken,
+            driveFolderIdRef.current,
+            updated,
+            remoteLibraryFileIdRef.current
+          );
+          remoteLibraryFileIdRef.current = fileId;
+          setSyncState('synced');
+        } catch (err) {
+          setSyncState('error');
+          pushToast(
+            err instanceof Error ? err.message : 'Googleドライブへの保存に失敗しました。',
+            'error'
+          );
+        }
+      }
+    },
+    [accessToken, pushToast]
+  );
+
+  // Full sync with Google Drive
+  const runFullSync = useCallback(
+    async (token: string, currentLib: LibraryData) => {
+      setSyncState('syncing');
+      try {
+        const folderId = driveFolderIdRef.current ?? (await ensureAppFolder(token));
+        driveFolderIdRef.current = folderId;
+
+        const { library: remoteLib, fileId } = await loadRemoteLibrary(token, folderId);
+        remoteLibraryFileIdRef.current = fileId;
+
+        let merged = remoteLib ? mergeLibraries(currentLib, remoteLib) : { ...currentLib };
+
+        // Upload any local tracks that don't yet have a driveFileId
+        const unsynced = merged.tracks.filter((t) => !t.driveFileId);
+        if (unsynced.length > 0) {
+          for (let i = 0; i < unsynced.length; i++) {
+            const track = unsynced[i];
+            const blob = await getAudioBlob(track.id);
+            if (!blob) continue;
+
+            setUploadStatus({
+              label: `Googleドライブへ同期中 (${i + 1}/${unsynced.length}): ${track.title}`,
+              percent: 0,
+            });
+
+            const driveFileId = await uploadAudioToDrive(
+              token,
+              folderId,
+              blob,
+              track.fileName,
+              track.mimeType,
+              (percent) =>
+                setUploadStatus({
+                  label: `Googleドライブへ同期中 (${i + 1}/${unsynced.length}): ${track.title}`,
+                  percent,
+                })
+            );
+
+            merged = {
+              ...merged,
+              tracks: merged.tracks.map((t) =>
+                t.id === track.id ? { ...t, driveFileId } : t
+              ),
+            };
+          }
+          setUploadStatus(null);
+        }
+
+        const savedFileId = await saveRemoteLibrary(
+          token,
+          folderId,
+          merged,
+          remoteLibraryFileIdRef.current
+        );
+        remoteLibraryFileIdRef.current = savedFileId;
+
+        setLibrary(merged);
+        await saveLocalLibrary(merged);
+        setSyncState('synced');
+        pushToast('Googleドライブと同期しました！', 'success');
+      } catch (err) {
+        setUploadStatus(null);
+        setSyncState('error');
+        pushToast(
+          err instanceof Error ? err.message : 'Googleドライブ同期に失敗しました。',
+          'error'
+        );
+      }
+    },
+    [pushToast]
+  );
+
+  const handleGoogleLogin = useCallback(
+    async (overrideClientId?: string) => {
+      const targetClientId = (overrideClientId ?? clientId).trim();
+      if (!targetClientId) {
+        setIsGoogleSettingsOpen(true);
+        return;
+      }
+
+      setSyncState('connecting');
+      try {
+        const { accessToken: token } = await requestGoogleAccessToken(targetClientId);
+        const user = await fetchGoogleUserInfo(token);
+        setAccessToken(token);
+        setGoogleUser(user);
+        await runFullSync(token, library);
+      } catch (err) {
+        setSyncState('local');
+        pushToast(
+          err instanceof Error ? err.message : 'Googleログインに失敗しました。',
+          'error'
+        );
+      }
+    },
+    [clientId, library, pushToast, runFullSync]
+  );
+
+  const handleGoogleLogout = useCallback(() => {
+    if (accessToken) {
+      revokeGoogleToken(accessToken);
+    }
+    setAccessToken(null);
+    setGoogleUser(null);
+    driveFolderIdRef.current = null;
+    remoteLibraryFileIdRef.current = null;
+    setSyncState('local');
+    pushToast('Googleアカウントからログアウトしました。', 'info');
+  }, [accessToken, pushToast]);
+
+  const handleSaveClientIdAndConnect = useCallback(
+    (newClientId: string) => {
+      setClientId(newClientId);
+      saveClientId(newClientId);
+      void handleGoogleLogin(newClientId);
+    },
+    [handleGoogleLogin]
+  );
+
+  // Lookup maps
+  const tracksById = useMemo(() => {
+    const map = new Map<string, Track>();
+    for (const t of library.tracks) map.set(t.id, t);
+    return map;
+  }, [library.tracks]);
+
+  const activePlaylist = useMemo(() => {
+    if (activeView.type !== 'playlist') return null;
+    return library.playlists.find((p) => p.id === activeView.playlistId) ?? null;
+  }, [activeView, library.playlists]);
+
+  const visibleTracks = useMemo(() => {
+    if (!activePlaylist) return library.tracks;
+    return activePlaylist.trackIds
+      .map((id) => tracksById.get(id))
+      .filter((t): t is Track => Boolean(t));
+  }, [activePlaylist, library.tracks, tracksById]);
+
+  const totalDuration = useMemo(
+    () => visibleTracks.reduce((sum, t) => sum + (t.duration || 0), 0),
+    [visibleTracks]
+  );
+
+  // Audio player hook
+  const player = useAudioPlayer({
+    tracksById,
+    accessToken,
+    onError: (msg) => pushToast(msg, 'error'),
+  });
+
+  // Upload audio files
+  const handleUploadFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList).filter(
+        (f) =>
+          f.type.startsWith('audio/') ||
+          /\.(mp3|wav|m4a|aac|ogg|flac|webm)$/i.test(f.name)
+      );
+
+      if (files.length === 0) {
+        pushToast('音声ファイル（MP3, WAV, M4A, OGG, FLAC等）を選択してください。', 'error');
+        return;
+      }
+
+      const addedTracks: Track[] = [];
+
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setUploadStatus({
+          label: `読み込み中 (${i + 1}/${files.length}): ${file.name}`,
+          percent: 15,
+        });
+
+        const meta = await extractAudioMetadata(file);
+        const trackId = generateId();
+        await saveAudioBlob(trackId, file);
+
+        let driveFileId: string | undefined;
+        if (accessToken && driveFolderIdRef.current) {
+          try {
+            driveFileId = await uploadAudioToDrive(
+              accessToken,
+              driveFolderIdRef.current,
+              file,
+              file.name,
+              file.type || 'audio/mpeg',
+              (percent) =>
+                setUploadStatus({
+                  label: `Googleドライブへアップロード中 (${i + 1}/${files.length}): ${meta.title}`,
+                  percent,
+                })
+            );
+          } catch (err) {
+            pushToast(
+              `「${meta.title}」のクラウド保存に失敗しました（ローカルには保存済み）`,
+              'error'
+            );
+          }
+        }
+
+        addedTracks.push({
+          id: trackId,
+          title: meta.title,
+          artist: meta.artist,
+          album: meta.album,
+          duration: meta.duration,
+          fileName: file.name,
+          mimeType: file.type || 'audio/mpeg',
+          size: file.size,
+          accentIndex: meta.accentIndex,
+          createdAt: Date.now() + i,
+          driveFileId,
+        });
+      }
+
+      setUploadStatus(null);
+
+      // Add tracks to library (and to active playlist if currently viewing one)
+      const nextTracks = [...addedTracks.reverse(), ...library.tracks];
+      const nextPlaylists = activePlaylist
+        ? library.playlists.map((p) =>
+            p.id === activePlaylist.id
+              ? {
+                  ...p,
+                  trackIds: [...p.trackIds, ...addedTracks.map((t) => t.id)],
+                  updatedAt: Date.now(),
+                }
+              : p
+          )
+        : library.playlists;
+
+      await persistLibrary({
+        ...library,
+        tracks: nextTracks,
+        playlists: nextPlaylists,
+      });
+
+      pushToast(`${addedTracks.length}曲を追加しました！`, 'success');
+    },
+    [accessToken, activePlaylist, library, persistLibrary, pushToast]
+  );
+
+  // Playlist CRUD
+  const handleCreateOrEditPlaylist = useCallback(
+    async (name: string, description: string) => {
+      if (playlistModal.mode === 'create') {
+        const newPlaylist: Playlist = {
+          id: generateId(),
+          name,
+          description,
+          trackIds: playlistModal.addTrackId ? [playlistModal.addTrackId] : [],
+          accentIndex: hashToAccentIndex(name + Date.now()),
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        await persistLibrary({
+          ...library,
+          playlists: [...library.playlists, newPlaylist],
+        });
+        setActiveView({ type: 'playlist', playlistId: newPlaylist.id });
+        pushToast(`プレイリスト「${name}」を作成しました。`, 'success');
+      } else if (playlistModal.playlist) {
+        const targetId = playlistModal.playlist.id;
+        await persistLibrary({
+          ...library,
+          playlists: library.playlists.map((p) =>
+            p.id === targetId ? { ...p, name, description, updatedAt: Date.now() } : p
+          ),
+        });
+        pushToast('プレイリストを更新しました。', 'success');
+      }
+    },
+    [library, persistLibrary, playlistModal, pushToast]
+  );
+
+  const handleDeletePlaylist = useCallback(
+    async (playlist: Playlist) => {
+      if (!window.confirm(`プレイリスト「${playlist.name}」を削除しますか？（曲自体は削除されません）`)) {
+        return;
+      }
+      await persistLibrary({
+        ...library,
+        playlists: library.playlists.filter((p) => p.id !== playlist.id),
+      });
+      setActiveView({ type: 'all' });
+      pushToast(`プレイリスト「${playlist.name}」を削除しました。`, 'info');
+    },
+    [library, persistLibrary, pushToast]
+  );
+
+  const handleAddTrackToPlaylist = useCallback(
+    async (trackId: string, playlistId: string) => {
+      const target = library.playlists.find((p) => p.id === playlistId);
+      if (!target || target.trackIds.includes(trackId)) return;
+
+      await persistLibrary({
+        ...library,
+        playlists: library.playlists.map((p) =>
+          p.id === playlistId
+            ? { ...p, trackIds: [...p.trackIds, trackId], updatedAt: Date.now() }
+            : p
+        ),
+      });
+      pushToast(`「${target.name}」に追加しました。`, 'success');
+    },
+    [library, persistLibrary, pushToast]
+  );
+
+  const handleRemoveTrackFromPlaylist = useCallback(
+    async (trackId: string, playlistId: string) => {
+      await persistLibrary({
+        ...library,
+        playlists: library.playlists.map((p) =>
+          p.id === playlistId
+            ? {
+                ...p,
+                trackIds: p.trackIds.filter((id) => id !== trackId),
+                updatedAt: Date.now(),
+              }
+            : p
+        ),
+      });
+      pushToast('プレイリストから曲を外しました。', 'info');
+    },
+    [library, persistLibrary, pushToast]
+  );
+
+  const handleReorderPlaylist = useCallback(
+    async (playlistId: string, fromIndex: number, toIndex: number) => {
+      const target = library.playlists.find((p) => p.id === playlistId);
+      if (!target) return;
+      if (toIndex < 0 || toIndex >= target.trackIds.length || fromIndex === toIndex) return;
+
+      const nextIds = [...target.trackIds];
+      const [moved] = nextIds.splice(fromIndex, 1);
+      nextIds.splice(toIndex, 0, moved);
+
+      await persistLibrary({
+        ...library,
+        playlists: library.playlists.map((p) =>
+          p.id === playlistId ? { ...p, trackIds: nextIds, updatedAt: Date.now() } : p
+        ),
+      });
+
+      if (activePlaylist?.id === playlistId) {
+        player.syncQueueOrder(nextIds);
+      }
+    },
+    [activePlaylist?.id, library, persistLibrary, player]
+  );
+
+  const handleDeleteTrack = useCallback(
+    async (trackId: string) => {
+      const track = tracksById.get(trackId);
+      if (!track) return;
+      if (!window.confirm(`「${track.title}」をライブラリから完全に削除しますか？`)) {
+        return;
+      }
+
+      await deleteAudioBlob(trackId);
+      if (track.driveFileId && accessToken) {
+        void deleteDriveFile(accessToken, track.driveFileId);
+      }
+
+      await persistLibrary({
+        ...library,
+        tracks: library.tracks.filter((t) => t.id !== trackId),
+        playlists: library.playlists.map((p) => ({
+          ...p,
+          trackIds: p.trackIds.filter((id) => id !== trackId),
+        })),
+      });
+      pushToast(`「${track.title}」を削除しました。`, 'info');
+    },
+    [accessToken, library, persistLibrary, pushToast, tracksById]
+  );
+
+  const handlePlayAll = (shuffleStart = false) => {
+    if (visibleTracks.length === 0) return;
+    const ids = visibleTracks.map((t) => t.id);
+    if (shuffleStart && !player.isShuffled) {
+      player.toggleShuffle();
+    }
+    const startId = shuffleStart
+      ? ids[Math.floor(Math.random() * ids.length)]
+      : ids[0];
+    player.playFromList(ids, startId);
+  };
+
+  const bannerGrad = activePlaylist
+    ? ART_GRADIENTS[activePlaylist.accentIndex % ART_GRADIENTS.length]
+    : 'from-indigo-600 via-violet-600 to-cyan-600';
+
+  return (
+    <div className="flex h-dvh w-full overflow-hidden bg-[#0b0d14] text-slate-100">
+      {/* Sidebar */}
+      <Sidebar
+        playlists={library.playlists}
+        totalTracks={library.tracks.length}
+        activeView={activeView}
+        onSelectView={setActiveView}
+        onOpenCreatePlaylist={() => setPlaylistModal({ isOpen: true, mode: 'create' })}
+        googleUser={googleUser}
+        syncState={syncState}
+        hasClientId={Boolean(clientId)}
+        onGoogleLogin={() => void handleGoogleLogin()}
+        onGoogleLogout={handleGoogleLogout}
+        onManualSync={() => accessToken && void runFullSync(accessToken, library)}
+        onOpenGoogleSettings={() => setIsGoogleSettingsOpen(true)}
+        showInstallButton={!pwa.isStandalone}
+        onInstallApp={() => void handleInstallApp()}
+        isMobileOpen={isMobileMenuOpen}
+        onCloseMobile={() => setIsMobileMenuOpen(false)}
+      />
+
+      {/* Main Content */}
+      <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Top Mobile Bar + Playlist Header */}
+        <header className="shrink-0 border-b border-white/[0.06] bg-gradient-to-b from-[#15192a] to-[#0d1019] px-4 py-4 sm:px-6 lg:px-8">
+          {/* Mobile top nav bar */}
+          <div className="mb-4 flex items-center justify-between lg:hidden">
+            <button
+              onClick={() => setIsMobileMenuOpen(true)}
+              className="flex items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-200"
+            >
+              <Menu className="h-4 w-4" />
+              メニュー
+            </button>
+
+            <button
+              onClick={() =>
+                googleUser
+                  ? accessToken && void runFullSync(accessToken, library)
+                  : clientId
+                    ? void handleGoogleLogin()
+                    : setIsGoogleSettingsOpen(true)
+              }
+              className="flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-200"
+            >
+              <Cloud
+                className={`h-3.5 w-3.5 ${
+                  googleUser ? 'text-emerald-400' : 'text-slate-400'
+                }`}
+              />
+              {googleUser ? '同期' : 'Google連携'}
+            </button>
+          </div>
+
+          {/* Playlist / All Tracks Hero */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div className="flex items-center gap-4">
+              <div
+                className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${bannerGrad} shadow-xl shadow-indigo-950/50 sm:h-20 sm:w-20`}
+              >
+                {activePlaylist ? (
+                  <ListMusic className="h-8 w-8 text-white sm:h-9 sm:w-9" />
+                ) : (
+                  <Music className="h-8 w-8 text-white sm:h-9 sm:w-9" />
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
+                  {activePlaylist ? 'プレイリスト' : 'マイライブラリ'}
+                </p>
+                <h2 className="truncate text-xl font-bold text-white sm:text-2xl">
+                  {activePlaylist ? activePlaylist.name : 'すべての曲'}
+                </h2>
+                {activePlaylist?.description && (
+                  <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
+                    {activePlaylist.description}
+                  </p>
+                )}
+                <p className="mt-1 text-xs text-slate-400">
+                  {visibleTracks.length} 曲 • 合計 {formatTime(totalDuration)}
+                </p>
+              </div>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => handlePlayAll(false)}
+                disabled={visibleTracks.length === 0}
+                className="flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40"
+              >
+                <Play className="h-4 w-4 fill-slate-950" />
+                再生
+              </button>
+              <button
+                onClick={() => handlePlayAll(true)}
+                disabled={visibleTracks.length === 0}
+                className="flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/10 transition-colors hover:bg-white/[0.14] disabled:opacity-40"
+              >
+                <Shuffle className="h-4 w-4" />
+                シャッフル
+              </button>
+
+              {activePlaylist && (
+                <>
+                  <button
+                    onClick={() =>
+                      setPlaylistModal({
+                        isOpen: true,
+                        mode: 'edit',
+                        playlist: activePlaylist,
+                      })
+                    }
+                    className="rounded-full bg-white/[0.06] p-2.5 text-slate-300 transition-colors hover:bg-white/[0.12] hover:text-white"
+                    title="プレイリストを編集"
+                  >
+                    <Edit3 className="h-4 w-4" />
+                  </button>
+                  <button
+                    onClick={() => void handleDeletePlaylist(activePlaylist)}
+                    className="rounded-full bg-white/[0.06] p-2.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-400"
+                    title="プレイリストを削除"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Upload / Sync Progress Bar */}
+          {uploadStatus && (
+            <div className="mt-4 rounded-xl bg-indigo-500/10 p-3 ring-1 ring-indigo-500/30">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="flex items-center gap-2 truncate font-medium text-indigo-200">
+                  <Upload className="h-3.5 w-3.5 shrink-0 animate-bounce" />
+                  {uploadStatus.label}
+                </span>
+                <span className="tabular-nums text-indigo-300">{uploadStatus.percent}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-cyan-400 transition-all duration-200"
+                  style={{ width: `${uploadStatus.percent}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </header>
+
+        {/* Track List */}
+        {isLoaded ? (
+          <TrackList
+            tracks={visibleTracks}
+            allPlaylists={library.playlists}
+            activePlaylist={activePlaylist}
+            currentTrackId={player.currentTrackId}
+            isPlaying={player.isPlaying}
+            onPlayTrack={(trackId) =>
+              player.playFromList(
+                visibleTracks.map((t) => t.id),
+                trackId
+              )
+            }
+            onUploadFiles={(files) => void handleUploadFiles(files)}
+            onAddTrackToPlaylist={(trackId, playlistId) =>
+              void handleAddTrackToPlaylist(trackId, playlistId)
+            }
+            onRemoveTrackFromPlaylist={(trackId, playlistId) =>
+              void handleRemoveTrackFromPlaylist(trackId, playlistId)
+            }
+            onDeleteTrack={(trackId) => void handleDeleteTrack(trackId)}
+            onReorderPlaylist={(playlistId, from, to) =>
+              void handleReorderPlaylist(playlistId, from, to)
+            }
+            onCreatePlaylistForTrack={(trackId) =>
+              setPlaylistModal({ isOpen: true, mode: 'create', addTrackId: trackId })
+            }
+          />
+        ) : (
+          <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
+            ライブラリを読み込み中...
+          </div>
+        )}
+      </main>
+
+      {/* Bottom Player Bar */}
+      <PlayerBar
+        currentTrack={player.currentTrack}
+        isPlaying={player.isPlaying}
+        isLoadingTrack={player.isLoadingTrack}
+        currentTime={player.currentTime}
+        duration={player.duration}
+        volume={player.volume}
+        isMuted={player.isMuted}
+        isShuffled={player.isShuffled}
+        repeatMode={player.repeatMode}
+        onTogglePlay={() => void player.togglePlay()}
+        onNext={player.playNext}
+        onPrev={player.playPrev}
+        onSeek={player.seek}
+        onVolumeChange={player.setVolume}
+        onToggleMute={player.toggleMute}
+        onToggleShuffle={player.toggleShuffle}
+        onCycleRepeat={player.cycleRepeat}
+      />
+
+      {/* Modals */}
+      <PlaylistModal
+        isOpen={playlistModal.isOpen}
+        mode={playlistModal.mode}
+        initialName={playlistModal.playlist?.name}
+        initialDescription={playlistModal.playlist?.description}
+        onClose={() => setPlaylistModal({ isOpen: false, mode: 'create' })}
+        onSubmit={(name, desc) => void handleCreateOrEditPlaylist(name, desc)}
+      />
+
+      <GoogleSettingsModal
+        isOpen={isGoogleSettingsOpen}
+        currentClientId={clientId}
+        onClose={() => setIsGoogleSettingsOpen(false)}
+        onSaveAndConnect={handleSaveClientIdAndConnect}
+      />
+
+      <InstallGuideModal
+        isOpen={isInstallGuideOpen}
+        isIos={pwa.isIos}
+        onClose={() => setIsInstallGuideOpen(false)}
+      />
+
+      {/* Toast Notifications */}
+      <div className="pointer-events-none fixed right-4 top-4 z-50 flex flex-col gap-2">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`rounded-2xl px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md ring-1 ${
+              t.tone === 'success'
+                ? 'bg-emerald-950/90 text-emerald-200 ring-emerald-500/40'
+                : t.tone === 'error'
+                  ? 'bg-rose-950/90 text-rose-200 ring-rose-500/40'
+                  : 'bg-[#1a1f33]/95 text-slate-200 ring-white/15'
+            }`}
+          >
+            {t.message}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

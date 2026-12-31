@@ -293,11 +293,13 @@ export default function App() {
       const files = Array.from(fileList).filter(
         (f) =>
           f.type.startsWith('audio/') ||
-          /\.(mp3|wav|m4a|aac|ogg|flac|webm)$/i.test(f.name)
+          f.type === 'video/mpeg' ||
+          f.type === 'video/mp4' ||
+          /\.(mp3|mpeg|mpg|mpga|mp2|mp4|wav|m4a|aac|ogg|flac|webm)$/i.test(f.name)
       );
 
       if (files.length === 0) {
-        pushToast('音声ファイル（MP3, WAV, M4A, OGG, FLAC等）を選択してください。', 'error');
+        pushToast('音声ファイル（MP3, MPEG, WAV, M4A, OGG, FLAC等）を選択してください。', 'error');
         return;
       }
 

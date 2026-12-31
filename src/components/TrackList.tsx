@@ -109,7 +109,7 @@ export function TrackList({
       <input
         ref={fileInputRef}
         type="file"
-        accept="audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac,.webm"
+        accept="audio/*,video/mpeg,video/mp4,.mp3,.mpeg,.mpg,.mpga,.mp2,.mp4,.wav,.m4a,.aac,.ogg,.flac,.webm"
         multiple
         className="hidden"
         onChange={(e) => {
@@ -127,7 +127,7 @@ export function TrackList({
             <Upload className="mx-auto mb-3 h-12 w-12 text-indigo-400" />
             <p className="text-lg font-bold text-white">ここに音楽ファイルをドロップ</p>
             <p className="mt-1 text-sm text-slate-400">
-              MP3 / WAV / M4A / OGG / FLAC に対応
+              MP3 / MPEG / WAV / M4A / OGG / FLAC に対応
             </p>
           </div>
         </div>
@@ -177,7 +177,7 @@ export function TrackList({
               : '音楽ファイルをアップロードして始めましょう'}
           </h3>
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-400">
-            クリックしてファイルを選択するか、MP3 / M4A / WAV / FLAC ファイルをここにドラッグ＆ドロップしてください。
+            クリックしてファイルを選択するか、MP3 / MPEG / M4A / WAV / FLAC ファイルをここにドラッグ＆ドロップしてください。
           </p>
           <div className="mt-5 inline-flex items-center gap-2 rounded-xl bg-white/[0.07] px-4 py-2 text-xs font-medium text-slate-200 group-hover:bg-indigo-500 group-hover:text-white">
             <Plus className="h-4 w-4" />

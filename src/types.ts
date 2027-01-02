@@ -1,3 +1,24 @@
+export type GameId =
+  | 'axolotl-gunfight'
+  | 'backrooms'
+  | 'level52-defense'
+  | 'axolotl-big-adventure';
+
+export type GameTrackId =
+  | 'axolotl-gunfight-battle'
+  | 'axolotl-gunfight-title'
+  | 'backrooms-level0'
+  | 'backrooms-poolrooms'
+  | 'level52-defense-theme'
+  | 'axolotl-adventure-overture';
+
+export interface GamePlayRecord {
+  gameId: GameId;
+  playSeconds: number;
+  unlockedAt?: number;
+  lastPlayedAt?: number;
+}
+
 export interface Track {
   id: string;
   title: string;
@@ -13,6 +34,9 @@ export interface Track {
   driveFileId?: string;
   /** Present once synced to Supabase Storage (ID+Password account) */
   supabasePath?: string;
+  /** Present for unlocked GitHub game music card tracks */
+  gameId?: GameId;
+  gameTrackId?: GameTrackId;
 }
 
 export interface Playlist {
@@ -30,6 +54,7 @@ export interface LibraryData {
   updatedAt: number;
   tracks: Track[];
   playlists: Playlist[];
+  gameUnlocks?: Partial<Record<GameId, GamePlayRecord>>;
 }
 
 export interface GoogleUser {
@@ -55,4 +80,5 @@ export type SyncState =
 
 export type ActiveView =
   | { type: 'all' }
+  | { type: 'game-cards' }
   | { type: 'playlist'; playlistId: string };

@@ -1,4 +1,5 @@
 import type { GoogleUser, LibraryData } from '../types';
+import { mergeGamePlayRecords } from './gameCards';
 
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
@@ -363,5 +364,6 @@ export function mergeLibraries(local: LibraryData, remote: LibraryData): Library
     updatedAt: Math.max(local.updatedAt, remote.updatedAt, Date.now()),
     tracks: Array.from(trackMap.values()),
     playlists: Array.from(playlistMap.values()).sort((a, b) => a.createdAt - b.createdAt),
+    gameUnlocks: mergeGamePlayRecords(local.gameUnlocks, remote.gameUnlocks),
   };
 }

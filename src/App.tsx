@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Cloud,
   Edit3,
+  Gamepad2,
   ListMusic,
   Menu,
   Music,
@@ -10,7 +11,18 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import type { ActiveView, AppUser, GoogleUser, LibraryData, Playlist, SyncState, Track } from './types';
+import type {
+  ActiveView,
+  AppUser,
+  GameId,
+  GamePlayRecord,
+  GameTrackId,
+  GoogleUser,
+  LibraryData,
+  Playlist,
+  SyncState,
+  Track,
+} from './types';
 import {
   deleteAudioBlob,
   EMPTY_LIBRARY,
@@ -52,6 +64,18 @@ import { usePwaInstall } from './hooks/usePwaInstall';
 import { Sidebar } from './components/Sidebar';
 import { TrackList } from './components/TrackList';
 import { PlayerBar } from './components/PlayerBar';
+import { GameCardsView } from './components/GameCardsView';
+import {
+  buildTrackFromGameCard,
+  GAME_CARDS,
+  GAME_CARDS_STORAGE_KEY,
+  getGameTrackId,
+  isGameUnlocked,
+  loadGamePlayRecordsFromStorage,
+  mergeGamePlayRecords,
+  saveGamePlayRecordsToStorage,
+  type GameCardDef,
+} from './services/gameCards';
 import {
   AccountAuthModal,
   GoogleSettingsModal,
@@ -67,6 +91,9 @@ interface Toast {
 
 export default function App() {
   const [library, setLibrary] = useState<LibraryData>(EMPTY_LIBRARY);
+  const [gameRecords, setGameRecords] = useState<Partial<Record<GameId, GamePlayRecord>>>(() =>
+    loadGamePlayRecordsFromStorage()
+  );
   const [isLoaded, setIsLoaded] = useState(false);
   const [activeView, setActiveView] = useState<ActiveView>({ type: 'all' });
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -133,8 +160,8 @@ export default function App() {
         const remoteLib = await loadSupabaseLibrary(user.id);
         let merged = remoteLib ? mergeLibraries(currentLib, remoteLib) : { ...currentLib };
 
-        // Upload any local tracks that don't yet have a supabasePath
-        const unsynced = merged.tracks.filter((t) => !t.supabasePath);
+        // Upload any local tracks that don't yet have a supabasePath (skip synthesized game card tracks)
+        const unsynced = merged.tracks.filter((t) => !t.supabasePath && !t.gameTrackId);
         if (unsynced.length > 0) {
           for (let i = 0; i < unsynced.length; i++) {
             const track = unsynced[i];
@@ -165,6 +192,12 @@ export default function App() {
         }
 
         await saveSupabaseLibrary(user.id, merged);
+        const mergedGameRecords = mergeGamePlayRecords(
+          loadGamePlayRecordsFromStorage(),
+          merged.gameUnlocks
+        );
+        saveGamePlayRecordsToStorage(mergedGameRecords);
+        setGameRecords(mergedGameRecords);
         setLibrary(merged);
         await saveLocalLibrary(merged);
         setSyncState('synced');
@@ -259,8 +292,8 @@ export default function App() {
 
         let merged = remoteLib ? mergeLibraries(currentLib, remoteLib) : { ...currentLib };
 
-        // Upload any local tracks that don't yet have a driveFileId
-        const unsynced = merged.tracks.filter((t) => !t.driveFileId);
+        // Upload any local tracks that don't yet have a driveFileId (skip synthesized game card tracks)
+        const unsynced = merged.tracks.filter((t) => !t.driveFileId && !t.gameTrackId);
         if (unsynced.length > 0) {
           for (let i = 0; i < unsynced.length; i++) {
             const track = unsynced[i];
@@ -303,6 +336,12 @@ export default function App() {
         );
         remoteLibraryFileIdRef.current = savedFileId;
 
+        const mergedGameRecords = mergeGamePlayRecords(
+          loadGamePlayRecordsFromStorage(),
+          merged.gameUnlocks
+        );
+        saveGamePlayRecordsToStorage(mergedGameRecords);
+        setGameRecords(mergedGameRecords);
         setLibrary(merged);
         await saveLocalLibrary(merged);
         setSyncState('synced');
@@ -450,6 +489,151 @@ export default function App() {
     hasAppAccount: Boolean(appUser),
     onError: (msg) => pushToast(msg, 'error'),
   });
+
+  // Keep a ref to latest library for storage/focus sync handlers
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+
+  // Sync game playtime records from shared localStorage & unlock music card tracks
+  const syncGameCards = useCallback(
+    async (notifyNewUnlocks = true) => {
+      const currentLib = libraryRef.current;
+      const storageRecords = loadGamePlayRecordsFromStorage();
+      const mergedRecords = mergeGamePlayRecords(storageRecords, currentLib.gameUnlocks);
+      saveGamePlayRecordsToStorage(mergedRecords);
+      setGameRecords(mergedRecords);
+
+      const existingIds = new Set(currentLib.tracks.map((t) => t.id));
+      const newlyUnlockedCardNames: string[] = [];
+      const tracksToAdd: Track[] = [];
+
+      for (const card of GAME_CARDS) {
+        const rec = mergedRecords[card.id];
+        if (!isGameUnlocked(rec)) continue;
+
+        let addedForCard = false;
+        const unlockedAt = rec?.unlockedAt ?? Date.now();
+        for (const trDef of card.tracks) {
+          const fullId = getGameTrackId(trDef.gameTrackId);
+          if (!existingIds.has(fullId)) {
+            tracksToAdd.push(buildTrackFromGameCard(card, trDef, unlockedAt));
+            existingIds.add(fullId);
+            addedForCard = true;
+          }
+        }
+        if (addedForCard) {
+          newlyUnlockedCardNames.push(card.name);
+        }
+      }
+
+      const recordsChanged =
+        JSON.stringify(mergedRecords) !== JSON.stringify(currentLib.gameUnlocks ?? {});
+
+      if (tracksToAdd.length > 0 || recordsChanged) {
+        await persistLibrary({
+          ...currentLib,
+          tracks: [...tracksToAdd, ...currentLib.tracks],
+          gameUnlocks: mergedRecords,
+        });
+      }
+
+      if (notifyNewUnlocks && newlyUnlockedCardNames.length > 0) {
+        pushToast(
+          `🎵 音楽カード解放！${newlyUnlockedCardNames.join(' / ')} の曲がMeloSyncに追加されました！`,
+          'success'
+        );
+      }
+    },
+    [persistLibrary, pushToast]
+  );
+
+  // Sync game cards after initial library load, and whenever returning from a game tab
+  useEffect(() => {
+    if (!isLoaded) return;
+    void syncGameCards(true);
+
+    const handleStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === GAME_CARDS_STORAGE_KEY) {
+        void syncGameCards(true);
+      }
+    };
+    const handleFocus = () => {
+      void syncGameCards(true);
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncGameCards(true);
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [isLoaded, syncGameCards]);
+
+  const unlockedGameCardsCount = useMemo(
+    () => GAME_CARDS.filter((c) => isGameUnlocked(gameRecords[c.id])).length,
+    [gameRecords]
+  );
+
+  const ensureCardTracksInLibrary = useCallback(
+    async (card: GameCardDef): Promise<string[]> => {
+      const currentLib = libraryRef.current;
+      const existingIds = new Set(currentLib.tracks.map((t) => t.id));
+      const unlockedAt = gameRecords[card.id]?.unlockedAt ?? Date.now();
+      const missing: Track[] = [];
+      const cardTrackIds: string[] = [];
+
+      for (const trDef of card.tracks) {
+        const fullId = getGameTrackId(trDef.gameTrackId);
+        cardTrackIds.push(fullId);
+        if (!existingIds.has(fullId)) {
+          missing.push(buildTrackFromGameCard(card, trDef, unlockedAt));
+        }
+      }
+
+      if (missing.length > 0) {
+        await persistLibrary({
+          ...currentLib,
+          tracks: [...missing, ...currentLib.tracks],
+        });
+      }
+      return cardTrackIds;
+    },
+    [gameRecords, persistLibrary]
+  );
+
+  const handlePlayGameTrack = useCallback(
+    async (card: GameCardDef, gameTrackId: GameTrackId) => {
+      const fullId = getGameTrackId(gameTrackId);
+      if (player.currentTrackId === fullId) {
+        await player.togglePlay();
+        return;
+      }
+      const cardTrackIds = await ensureCardTracksInLibrary(card);
+      // Wait a tick if new tracks were just inserted into state
+      window.setTimeout(() => {
+        player.playFromList(cardTrackIds, fullId);
+      }, 0);
+    },
+    [ensureCardTracksInLibrary, player]
+  );
+
+  const handlePlayCardAll = useCallback(
+    async (card: GameCardDef) => {
+      if (card.tracks.length === 0) return;
+      const cardTrackIds = await ensureCardTracksInLibrary(card);
+      window.setTimeout(() => {
+        player.playFromList(cardTrackIds, cardTrackIds[0]);
+      }, 0);
+    },
+    [ensureCardTracksInLibrary, player]
+  );
 
   // Upload audio files
   const handleUploadFiles = useCallback(
@@ -725,9 +909,13 @@ export default function App() {
     player.playFromList(ids, startId);
   };
 
-  const bannerGrad = activePlaylist
-    ? ART_GRADIENTS[activePlaylist.accentIndex % ART_GRADIENTS.length]
-    : 'from-indigo-600 via-violet-600 to-cyan-600';
+  const isGameCardsView = activeView.type === 'game-cards';
+
+  const bannerGrad = isGameCardsView
+    ? 'from-fuchsia-600 via-violet-600 to-cyan-500'
+    : activePlaylist
+      ? ART_GRADIENTS[activePlaylist.accentIndex % ART_GRADIENTS.length]
+      : 'from-indigo-600 via-violet-600 to-cyan-600';
 
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[#0b0d14] text-slate-100">
@@ -735,6 +923,8 @@ export default function App() {
       <Sidebar
         playlists={library.playlists}
         totalTracks={library.tracks.length}
+        unlockedGameCardsCount={unlockedGameCardsCount}
+        totalGameCardsCount={GAME_CARDS.length}
         activeView={activeView}
         onSelectView={setActiveView}
         onOpenCreatePlaylist={() => setPlaylistModal({ isOpen: true, mode: 'create' })}
@@ -795,13 +985,15 @@ export default function App() {
             </button>
           </div>
 
-          {/* Playlist / All Tracks Hero */}
+          {/* Playlist / All Tracks / Game Cards Hero */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex items-center gap-4">
               <div
                 className={`flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br ${bannerGrad} shadow-xl shadow-indigo-950/50 sm:h-20 sm:w-20`}
               >
-                {activePlaylist ? (
+                {isGameCardsView ? (
+                  <Gamepad2 className="h-8 w-8 text-white sm:h-9 sm:w-9" />
+                ) : activePlaylist ? (
                   <ListMusic className="h-8 w-8 text-white sm:h-9 sm:w-9" />
                 ) : (
                   <Music className="h-8 w-8 text-white sm:h-9 sm:w-9" />
@@ -810,66 +1002,78 @@ export default function App() {
 
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
-                  {activePlaylist ? 'プレイリスト' : 'マイライブラリ'}
+                  {isGameCardsView
+                    ? 'GITHUB GAME COLLECTION'
+                    : activePlaylist
+                      ? 'プレイリスト'
+                      : 'マイライブラリ'}
                 </p>
                 <h2 className="truncate text-xl font-bold text-white sm:text-2xl">
-                  {activePlaylist ? activePlaylist.name : 'すべての曲'}
+                  {isGameCardsView
+                    ? 'ゲーム音楽カード'
+                    : activePlaylist
+                      ? activePlaylist.name
+                      : 'すべての曲'}
                 </h2>
-                {activePlaylist?.description && (
+                {activePlaylist?.description && !isGameCardsView && (
                   <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
                     {activePlaylist.description}
                   </p>
                 )}
                 <p className="mt-1 text-xs text-slate-400">
-                  {visibleTracks.length} 曲 • 合計 {formatTime(totalDuration)}
+                  {isGameCardsView
+                    ? `${unlockedGameCardsCount} / ${GAME_CARDS.length} カード解放済み • 各ゲーム3時間プレイで解放`
+                    : `${visibleTracks.length} 曲 • 合計 ${formatTime(totalDuration)}`}
                 </p>
               </div>
             </div>
 
             {/* Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() => handlePlayAll(false)}
-                disabled={visibleTracks.length === 0}
-                className="flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40"
-              >
-                <Play className="h-4 w-4 fill-slate-950" />
-                再生
-              </button>
-              <button
-                onClick={() => handlePlayAll(true)}
-                disabled={visibleTracks.length === 0}
-                className="flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/10 transition-colors hover:bg-white/[0.14] disabled:opacity-40"
-              >
-                <Shuffle className="h-4 w-4" />
-                シャッフル
-              </button>
+            {!isGameCardsView && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => handlePlayAll(false)}
+                  disabled={visibleTracks.length === 0}
+                  className="flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-40"
+                >
+                  <Play className="h-4 w-4 fill-slate-950" />
+                  再生
+                </button>
+                <button
+                  onClick={() => handlePlayAll(true)}
+                  disabled={visibleTracks.length === 0}
+                  className="flex items-center gap-2 rounded-full bg-white/[0.08] px-4 py-2.5 text-sm font-semibold text-white ring-1 ring-white/10 transition-colors hover:bg-white/[0.14] disabled:opacity-40"
+                >
+                  <Shuffle className="h-4 w-4" />
+                  シャッフル
+                </button>
 
-              {activePlaylist && (
-                <>
-                  <button
-                    onClick={() =>
-                      setPlaylistModal({
-                        isOpen: true,
-                        mode: 'edit',
-                        playlist: activePlaylist,
-                      })
-                    }
-                    className="rounded-full bg-white/[0.06] p-2.5 text-slate-300 transition-colors hover:bg-white/[0.12] hover:text-white"
-                    title="プレイリストを編集"
-                  >
-                    <Edit3 className="h-4 w-4" />
-                  </button>
-                  <button
-                    onClick={() => void handleDeletePlaylist(activePlaylist)}
-                    className="rounded-full bg-white/[0.06] p-2.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-400"
-                    title="プレイリストを削除"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </>
-              )}
-            </div>
+                {activePlaylist && (
+                  <>
+                    <button
+                      onClick={() =>
+                        setPlaylistModal({
+                          isOpen: true,
+                          mode: 'edit',
+                          playlist: activePlaylist,
+                        })
+                      }
+                      className="rounded-full bg-white/[0.06] p-2.5 text-slate-300 transition-colors hover:bg-white/[0.12] hover:text-white"
+                      title="プレイリストを編集"
+                    >
+                      <Edit3 className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => void handleDeletePlaylist(activePlaylist)}
+                      className="rounded-full bg-white/[0.06] p-2.5 text-slate-400 transition-colors hover:bg-rose-500/20 hover:text-rose-400"
+                      title="プレイリストを削除"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Upload / Sync Progress Bar */}
@@ -892,33 +1096,50 @@ export default function App() {
           )}
         </header>
 
-        {/* Track List */}
+        {/* Main Body: Game Cards or Track List */}
         {isLoaded ? (
-          <TrackList
-            tracks={visibleTracks}
-            allPlaylists={library.playlists}
-            activePlaylist={activePlaylist}
-            currentTrackId={player.currentTrackId}
-            isPlaying={player.isPlaying}
-            onPlayTrack={(trackId) =>
-              player.playFromList(
-                visibleTracks.map((t) => t.id),
-                trackId
-              )
-            }
-            onUploadFiles={(files) => void handleUploadFiles(files)}
-            onAddTrackToPlaylist={(trackId, playlistId) =>
-              void handleAddTrackToPlaylist(trackId, playlistId)
-            }
-            onRemoveTrackFromPlaylist={(trackId, playlistId) =>
-              void handleRemoveTrackFromPlaylist(trackId, playlistId)
-            }
-            onDeleteTrack={(trackId) => void handleDeleteTrack(trackId)}
-            onReorderTracks={(from, to) => void handleReorderTracks(from, to)}
-            onCreatePlaylistForTrack={(trackId) =>
-              setPlaylistModal({ isOpen: true, mode: 'create', addTrackId: trackId })
-            }
-          />
+          isGameCardsView ? (
+            <GameCardsView
+              gameRecords={gameRecords}
+              currentTrackId={player.currentTrackId}
+              isPlaying={player.isPlaying}
+              isLoadingTrack={player.isLoadingTrack}
+              onPlayGameTrack={(card, gameTrackId) =>
+                void handlePlayGameTrack(card, gameTrackId)
+              }
+              onPlayCardAll={(card) => void handlePlayCardAll(card)}
+              onRefreshProgress={() => {
+                void syncGameCards(true);
+                pushToast('ゲームのプレイ時間を最新の状態に更新しました。', 'info');
+              }}
+            />
+          ) : (
+            <TrackList
+              tracks={visibleTracks}
+              allPlaylists={library.playlists}
+              activePlaylist={activePlaylist}
+              currentTrackId={player.currentTrackId}
+              isPlaying={player.isPlaying}
+              onPlayTrack={(trackId) =>
+                player.playFromList(
+                  visibleTracks.map((t) => t.id),
+                  trackId
+                )
+              }
+              onUploadFiles={(files) => void handleUploadFiles(files)}
+              onAddTrackToPlaylist={(trackId, playlistId) =>
+                void handleAddTrackToPlaylist(trackId, playlistId)
+              }
+              onRemoveTrackFromPlaylist={(trackId, playlistId) =>
+                void handleRemoveTrackFromPlaylist(trackId, playlistId)
+              }
+              onDeleteTrack={(trackId) => void handleDeleteTrack(trackId)}
+              onReorderTracks={(from, to) => void handleReorderTracks(from, to)}
+              onCreatePlaylistForTrack={(trackId) =>
+                setPlaylistModal({ isOpen: true, mode: 'create', addTrackId: trackId })
+              }
+            />
+          )
         ) : (
           <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
             ライブラリを読み込み中...

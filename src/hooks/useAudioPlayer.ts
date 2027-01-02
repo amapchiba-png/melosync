@@ -3,6 +3,7 @@ import type { RepeatMode, Track } from '../types';
 import { getAudioBlob, saveAudioBlob } from '../services/localDb';
 import { downloadAudioFromDrive } from '../services/googleDrive';
 import { downloadAudioFromSupabase } from '../services/supabaseSync';
+import { synthesizeGameTrackWav } from '../services/gameSynth';
 
 interface UseAudioPlayerOptions {
   tracksById: Map<string, Track>;
@@ -82,7 +83,10 @@ export function useAudioPlayer({
         let blob = await getAudioBlob(trackId);
         if (!blob) {
           const token = stateRef.current.accessToken;
-          if (track.supabasePath && stateRef.current.hasAppAccount) {
+          if (track.gameTrackId) {
+            blob = await synthesizeGameTrackWav(track.gameTrackId);
+            await saveAudioBlob(trackId, blob);
+          } else if (track.supabasePath && stateRef.current.hasAppAccount) {
             blob = await downloadAudioFromSupabase(track.supabasePath);
             await saveAudioBlob(trackId, blob);
           } else if (track.driveFileId && token) {

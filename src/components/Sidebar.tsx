@@ -2,6 +2,7 @@ import {
   Cloud,
   CloudOff,
   Download,
+  Gamepad2,
   ListMusic,
   LogIn,
   LogOut,
@@ -18,6 +19,8 @@ import { ART_GRADIENTS } from '../utils/format';
 interface SidebarProps {
   playlists: Playlist[];
   totalTracks: number;
+  unlockedGameCardsCount: number;
+  totalGameCardsCount: number;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   onOpenCreatePlaylist: () => void;
@@ -40,6 +43,8 @@ interface SidebarProps {
 export function Sidebar({
   playlists,
   totalTracks,
+  unlockedGameCardsCount,
+  totalGameCardsCount,
   activeView,
   onSelectView,
   onOpenCreatePlaylist,
@@ -101,7 +106,7 @@ export function Sidebar({
       </div>
 
       {/* Main Navigation */}
-      <div className="px-3">
+      <div className="space-y-1.5 px-3">
         <button
           onClick={() => handleSelect({ type: 'all' })}
           className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
@@ -116,6 +121,29 @@ export function Sidebar({
           </span>
           <span className="rounded-full bg-white/[0.07] px-2 py-0.5 text-xs text-slate-400">
             {totalTracks}
+          </span>
+        </button>
+
+        <button
+          onClick={() => handleSelect({ type: 'game-cards' })}
+          className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all ${
+            activeView.type === 'game-cards'
+              ? 'bg-fuchsia-500/15 text-fuchsia-200 ring-1 ring-fuchsia-500/35'
+              : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-3">
+            <Gamepad2 className="h-4 w-4" />
+            ゲーム音楽カード
+          </span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+              unlockedGameCardsCount > 0
+                ? 'bg-fuchsia-500/25 text-fuchsia-200'
+                : 'bg-white/[0.07] text-slate-400'
+            }`}
+          >
+            {unlockedGameCardsCount}/{totalGameCardsCount}
           </span>
         </button>
       </div>

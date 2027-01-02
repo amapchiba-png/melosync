@@ -94,48 +94,57 @@ export function GameCardsView({
                   : 'border-white/[0.07] bg-[#10131f]/90'
               }`}
             >
-              {/* Card Artwork Header */}
-              <div
-                className={`relative overflow-hidden bg-gradient-to-br ${card.cardGradient} px-5 py-5 ${
-                  unlocked ? '' : 'opacity-60 saturate-50'
-                }`}
-              >
-                <div className="pointer-events-none absolute -right-6 -top-6 h-28 w-28 rounded-full bg-white/15 blur-2xl" />
-                <div className="pointer-events-none absolute -bottom-8 left-10 h-24 w-24 rounded-full bg-black/20 blur-xl" />
+              {/* Card Artwork Header with Game-Specific Background Image */}
+              <div className="relative min-h-[168px] overflow-hidden px-5 py-5">
+                <img
+                  src={card.coverImage}
+                  alt={card.name}
+                  loading="lazy"
+                  className={`pointer-events-none absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105 ${
+                    unlocked ? 'brightness-95' : 'brightness-65 grayscale-[45%]'
+                  }`}
+                />
+                {/* Readability & Mood Gradient Overlay */}
+                <div
+                  className={`pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0e1220] via-[#0e1220]/55 to-black/35`}
+                />
+                <div
+                  className={`pointer-events-none absolute inset-0 bg-gradient-to-br ${card.cardGradient} opacity-25 mix-blend-soft-light`}
+                />
 
                 <div className="relative flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3.5">
-                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-black/25 text-3xl shadow-inner backdrop-blur-sm ring-1 ring-white/25">
+                    <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-black/40 text-3xl shadow-lg backdrop-blur-md ring-1 ring-white/30">
                       {card.emoji}
                     </div>
                     <div className="min-w-0">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-black/30 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white/90 backdrop-blur-sm">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-black/50 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-white backdrop-blur-md ring-1 ring-white/15">
                         <Gamepad2 className="h-3 w-3" />
                         {card.badgeLabel}
                       </span>
-                      <h4 className="mt-1 truncate text-lg font-extrabold tracking-tight text-white drop-shadow-sm">
+                      <h4 className="mt-1 truncate text-lg font-extrabold tracking-tight text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)]">
                         {card.name}
                       </h4>
-                      <p className="truncate text-xs font-medium text-white/85">
+                      <p className="truncate text-xs font-medium text-slate-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.85)]">
                         {card.japaneseName}
                       </p>
                     </div>
                   </div>
 
                   {unlocked ? (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-400/20 px-2.5 py-1 text-[11px] font-bold text-emerald-100 ring-1 ring-emerald-300/50 backdrop-blur-sm">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/30 px-2.5 py-1 text-[11px] font-bold text-emerald-100 ring-1 ring-emerald-300/60 backdrop-blur-md">
                       <Sparkles className="h-3 w-3" />
                       UNLOCKED
                     </span>
                   ) : (
-                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-[11px] font-semibold text-white/85 ring-1 ring-white/20 backdrop-blur-sm">
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-semibold text-white/90 ring-1 ring-white/25 backdrop-blur-md">
                       <Lock className="h-3 w-3" />
                       LOCKED
                     </span>
                   )}
                 </div>
 
-                <p className="relative mt-3 line-clamp-2 text-xs leading-relaxed text-white/90">
+                <p className="relative mt-4 line-clamp-2 text-xs leading-relaxed text-slate-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)]">
                   {card.tagline}
                 </p>
               </div>

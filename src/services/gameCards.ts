@@ -23,6 +23,7 @@ export interface GameCardDef {
   repoUrl: string;
   emoji: string;
   badgeLabel: string;
+  coverImage: string;
   cardGradient: string;
   glowClass: string;
   tracks: GameTrackDef[];
@@ -38,6 +39,7 @@ export const GAME_CARDS: GameCardDef[] = [
     repoUrl: 'https://github.com/amapchiba-png/axolotl-gunfight',
     emoji: '🔫',
     badgeLabel: 'INK BATTLE',
+    coverImage: './cards/axolotl-gunfight.jpg',
     cardGradient: 'from-pink-500 via-fuchsia-500 to-cyan-500',
     glowClass: 'shadow-pink-500/25',
     tracks: [
@@ -66,6 +68,7 @@ export const GAME_CARDS: GameCardDef[] = [
     repoUrl: 'https://github.com/amapchiba-png/backrooms',
     emoji: '🚪',
     badgeLabel: 'LIMINAL 3D',
+    coverImage: './cards/backrooms.jpg',
     cardGradient: 'from-amber-500 via-yellow-500 to-teal-500',
     glowClass: 'shadow-amber-500/25',
     tracks: [
@@ -94,6 +97,7 @@ export const GAME_CARDS: GameCardDef[] = [
     repoUrl: 'https://github.com/amapchiba-png/level52-defense',
     emoji: '🛡️',
     badgeLabel: 'TOWER DEFENSE',
+    coverImage: './cards/level52-defense.jpg',
     cardGradient: 'from-violet-600 via-purple-600 to-rose-500',
     glowClass: 'shadow-violet-500/25',
     tracks: [
@@ -115,6 +119,7 @@ export const GAME_CARDS: GameCardDef[] = [
     repoUrl: 'https://github.com/amapchiba-png/axolotl-big-adventure',
     emoji: '🌊',
     badgeLabel: 'WATER RPG',
+    coverImage: './cards/axolotl-big-adventure.jpg',
     cardGradient: 'from-cyan-500 via-blue-500 to-indigo-600',
     glowClass: 'shadow-cyan-500/25',
     tracks: [

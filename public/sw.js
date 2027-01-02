@@ -1,11 +1,9 @@
-const CACHE_NAME = 'melosync-shell-v3';
+const CACHE_NAME = 'melosync-shell-v4';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      cache
-        .addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'])
-        .catch(() => {})
+      cache.addAll(['./manifest.json', './icon-192.png', './icon-512.png']).catch(() => {})
     )
   );
 });
@@ -48,12 +46,15 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Always prefer fresh HTML on navigation so hashed JS/CSS bundles never go stale
   if (req.mode === 'navigate') {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+          }
           return res;
         })
         .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))

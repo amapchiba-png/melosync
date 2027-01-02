@@ -1,25 +1,34 @@
-const CACHE_NAME = 'melosync-shell-v2';
+const CACHE_NAME = 'melosync-shell-v3';
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png']).catch(() => {})
+      cache
+        .addAll(['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'])
+        .catch(() => {})
     )
   );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((k) => k.startsWith('melosync-') && k !== CACHE_NAME)
-          .map((k) => caches.delete(k))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith('melosync-') && k !== CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
       )
-    )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -30,6 +39,12 @@ self.addEventListener('fetch', (event) => {
 
   // Never intercept external APIs (Supabase / Google) or other GitHub Pages apps
   if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Always fetch version.json directly from the network to detect app updates accurately
+  if (url.pathname.endsWith('/version.json') || url.pathname === '/version.json') {
+    event.respondWith(fetch(req, { cache: 'no-store' }));
     return;
   }
 

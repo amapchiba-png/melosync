@@ -7,6 +7,7 @@ import {
   Menu,
   Music,
   Play,
+  RefreshCw,
   Shuffle,
   Trash2,
   Upload,
@@ -61,6 +62,7 @@ import { extractAudioMetadata } from './utils/audioMetadata';
 import { ART_GRADIENTS, formatTime, generateId, hashToAccentIndex } from './utils/format';
 import { useAudioPlayer } from './hooks/useAudioPlayer';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import { useAppUpdate } from './hooks/useAppUpdate';
 import { Sidebar } from './components/Sidebar';
 import { TrackList } from './components/TrackList';
 import { PlayerBar } from './components/PlayerBar';
@@ -131,6 +133,7 @@ export default function App() {
   const [isAccountAuthOpen, setIsAccountAuthOpen] = useState(false);
   const [isInstallGuideOpen, setIsInstallGuideOpen] = useState(false);
   const pwa = usePwaInstall();
+  const appUpdate = useAppUpdate();
 
   const handleInstallApp = useCallback(async () => {
     if (pwa.canPromptNative) {
@@ -946,6 +949,9 @@ export default function App() {
         onOpenGoogleSettings={() => setIsGoogleSettingsOpen(true)}
         showInstallButton={!pwa.isStandalone}
         onInstallApp={() => void handleInstallApp()}
+        hasAppUpdate={appUpdate.hasUpdate}
+        isUpdatingApp={appUpdate.isUpdating}
+        onApplyAppUpdate={() => void appUpdate.applyUpdate()}
         isMobileOpen={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
       />
@@ -955,7 +961,7 @@ export default function App() {
         {/* Top Mobile Bar + Playlist Header */}
         <header className="shrink-0 border-b border-white/[0.06] bg-gradient-to-b from-[#15192a] to-[#0d1019] px-4 py-4 sm:px-6 lg:px-8">
           {/* Mobile top nav bar */}
-          <div className="mb-4 flex items-center justify-between lg:hidden">
+          <div className="mb-4 flex items-center justify-between gap-2 lg:hidden">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
               className="flex items-center gap-2 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-200"
@@ -964,26 +970,61 @@ export default function App() {
               メニュー
             </button>
 
-            <button
-              onClick={() => {
-                if (appUser) {
-                  void runSupabaseSync(appUser, library);
-                } else if (googleUser && accessToken) {
-                  void runFullSync(accessToken, library);
-                } else {
-                  setIsAccountAuthOpen(true);
-                }
-              }}
-              className="flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-200"
-            >
-              <Cloud
-                className={`h-3.5 w-3.5 ${
-                  appUser || googleUser ? 'text-emerald-400' : 'text-slate-400'
-                }`}
-              />
-              {appUser || googleUser ? '同期' : 'アカウント'}
-            </button>
+            <div className="flex items-center gap-2">
+              {appUpdate.hasUpdate && (
+                <button
+                  onClick={() => void appUpdate.applyUpdate()}
+                  disabled={appUpdate.isUpdating}
+                  className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-emerald-500/20 disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${appUpdate.isUpdating ? 'animate-spin' : ''}`}
+                  />
+                  {appUpdate.isUpdating ? '更新中...' : '更新する'}
+                </button>
+              )}
+
+              <button
+                onClick={() => {
+                  if (appUser) {
+                    void runSupabaseSync(appUser, library);
+                  } else if (googleUser && accessToken) {
+                    void runFullSync(accessToken, library);
+                  } else {
+                    setIsAccountAuthOpen(true);
+                  }
+                }}
+                className="flex items-center gap-1.5 rounded-xl bg-white/[0.06] px-3 py-2 text-xs font-medium text-slate-200"
+              >
+                <Cloud
+                  className={`h-3.5 w-3.5 ${
+                    appUser || googleUser ? 'text-emerald-400' : 'text-slate-400'
+                  }`}
+                />
+                {appUser || googleUser ? '同期' : 'アカウント'}
+              </button>
+            </div>
           </div>
+
+          {/* Update Available Banner (visible on desktop & mobile when an update is ready) */}
+          {appUpdate.hasUpdate && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-400/30 bg-gradient-to-r from-emerald-500/15 via-cyan-500/15 to-indigo-500/15 px-4 py-2.5">
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-100">
+                <RefreshCw className="h-4 w-4 shrink-0 text-emerald-300" />
+                <span>MeloSync の新しいバージョンが公開されています！</span>
+              </div>
+              <button
+                onClick={() => void appUpdate.applyUpdate()}
+                disabled={appUpdate.isUpdating}
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-emerald-400 to-cyan-400 px-4 py-1.5 text-xs font-bold text-slate-950 shadow-sm transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${appUpdate.isUpdating ? 'animate-spin' : ''}`}
+                />
+                {appUpdate.isUpdating ? '更新中...' : '今すぐ更新する'}
+              </button>
+            </div>
+          )}
 
           {/* Playlist / All Tracks / Game Cards Hero */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">

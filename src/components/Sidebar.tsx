@@ -36,6 +36,9 @@ interface SidebarProps {
   onOpenGoogleSettings: () => void;
   showInstallButton: boolean;
   onInstallApp: () => void;
+  hasAppUpdate: boolean;
+  isUpdatingApp: boolean;
+  onApplyAppUpdate: () => void;
   isMobileOpen: boolean;
   onCloseMobile: () => void;
 }
@@ -60,6 +63,9 @@ export function Sidebar({
   onOpenGoogleSettings,
   showInstallButton,
   onInstallApp,
+  hasAppUpdate,
+  isUpdatingApp,
+  onApplyAppUpdate,
   isMobileOpen,
   onCloseMobile,
 }: SidebarProps) {
@@ -214,6 +220,19 @@ export function Sidebar({
 
       {/* Google Drive Cloud Sync Panel */}
       <div className="space-y-2 border-t border-white/[0.06] p-3">
+        {hasAppUpdate && (
+          <button
+            onClick={() => {
+              onApplyAppUpdate();
+              onCloseMobile();
+            }}
+            disabled={isUpdatingApp}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-emerald-500/25 transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isUpdatingApp ? 'animate-spin' : ''}`} />
+            {isUpdatingApp ? '更新しています...' : '新しいバージョンに更新'}
+          </button>
+        )}
         {showInstallButton && (
           <button
             onClick={() => {
